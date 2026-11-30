@@ -35,8 +35,9 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          # 自动转小写，避免 GHCR 因大写的 owner 名报错
-          images: ghcr.io/${{ github.repository }}
+          # 镜像名与仓库名解耦：仓库名可以随意取，镜像名必须是合法的小写 ASCII
+          # （Docker 镜像路径的每一段不能以 - 开头或结尾，所以不能直接沿用仓库名）
+          images: ghcr.io/${{ github.repository_owner }}/delta-escort-ai-agent
           tags: |
             type=ref,event=tag
             type=semver,pattern={{version}}

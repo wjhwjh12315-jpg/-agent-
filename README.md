@@ -406,10 +406,14 @@ docker compose up -d
 `docker-compose.yml` 是本地构建；服务器上用 `docker-compose.server.yml` 拉 GHCR 镜像：
 
 ```bash
-export IMAGE=ghcr.io/<你的用户名>/<仓库名>:latest
+export IMAGE=ghcr.io/wjhwjh12315-jpg/delta-escort-ai-agent:latest
 docker compose -f docker-compose.server.yml pull
 docker compose -f docker-compose.server.yml up -d
 ```
+
+> **镜像名和仓库名是分开的**。仓库叫 `-agent-`，但 Docker 镜像路径的每一段
+> 都不能以 `-` 开头或结尾，所以工作流里固定使用合法名 `delta-escort-ai-agent`。
+> 想改镜像名就改 `release.yml` 和 `deploy.yml` 里的那一行。
 
 SQLite 挂在宿主机 `./data`，重建容器不丢单。
 
@@ -420,7 +424,7 @@ cd D:\smart-appointment
 git init -b main
 git add .
 git commit -m "feat: 三角洲护航约局与咨询 Agent"
-git remote add origin https://github.com/<你的用户名>/<仓库名>.git
+git remote add origin git@github.com:wjhwjh12315-jpg/-agent-.git
 git push -u origin main
 ```
 
@@ -444,7 +448,7 @@ git commit -m "chore: 移除本地环境文件"
 
 ```bash
 git tag v1.0.0
-git push origin v1.0.0        # 触发 release.yml，镜像推到 ghcr.io/<owner>/<repo>:v1.0.0
+git push origin v1.0.0        # 触发 release.yml，镜像推到 ghcr.io/wjhwjh12315-jpg/delta-escort-ai-agent:v1.0.0
 ```
 
 然后在 Actions 页面手动跑 **Deploy**，填 `v1.0.0` 即可上线。
