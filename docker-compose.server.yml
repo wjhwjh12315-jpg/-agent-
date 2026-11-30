@@ -1,0 +1,19 @@
+# 服务器上用：拉 GHCR 上的镜像，不本地构建
+#
+# 服务器上准备：
+#   IMAGE=ghcr.io/<你的用户名>/<仓库名>:latest
+#   docker compose -f docker-compose.server.yml pull
+#   docker compose -f docker-compose.server.yml up -d
+#
+# 私有镜像需先 docker login ghcr.io
+
+services:
+  app:
+    image: ${IMAGE:?请设置 IMAGE 环境变量，例如 ghcr.io/owner/repo:latest}
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped

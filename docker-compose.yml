@@ -1,0 +1,20 @@
+# 本地或服务器上用 docker compose 跑
+#
+#   1. 复制 .env.example 为 .env 并填好模型 Key（不填也能起，只是对话不可用）
+#   2. docker compose up -d
+#   3. 打开 http://127.0.0.1:8000
+#
+# 用 GHCR 上的镜像时，把 image 改成本仓库地址并注释掉 build。
+
+services:
+  app:
+    build: .
+    image: delta-escort-ai-agent:local
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    volumes:
+      # SQLite 与缓存落宿主机，重建容器不丢单
+      - ./data:/app/data
+    restart: unless-stopped

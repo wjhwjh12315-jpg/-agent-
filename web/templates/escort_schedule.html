@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>今日档期 · 三角洲护航智能调度</title>
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+{% set rows = board|default([], true) %}
+
+<div class="topbar">
+  <div class="brand">三角洲护航 · 智能调度 <small>Delta Escort AI Agent</small></div>
+  <nav class="nav-links">
+    <a href="/">约局台</a>
+    <a href="/escorts">护航员</a>
+    <a href="/schedule" class="active">档期</a>
+    <a href="/orders">订单</a>
+    <a href="/knowledge">知识库</a>
+    <a href="/customer">客户画像</a>
+  </nav>
+</div>
+
+<div class="container container-wide">
+  <div class="page-head">
+    <div>
+      <h1>今日档期</h1>
+      <div class="sub">{{ current_date|default('—') }}</div>
+    </div>
+  </div>
+
+  {% if error|default('') %}
+  <div class="error-box">加载失败：{{ error }}</div>
+  {% endif %}
+
+  <div class="hint" style="margin-bottom:10px">同一时段可以拼车，占用席位不超过护航员的可带人数即可接单。</div>
+
+  {% if rows %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>护航员</th>
+          <th>档位</th>
+          <th>状态</th>
+          <th>可带人数</th>
+          <th>今日占用</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>
+          <td><strong>{{ row.escort_name|default('—') }}</strong></td>
+          <td>
+            {% if row.tier|default('') %}
+            <span class="badge badge-accent">{{ row.tier }}</span>
+            {% else %}
+            <span class="hint">—</span>
+            {% endif %}
+          </td>
+          <td>
+            {% if row.status|default('offline') == 'online' %}
+            <span class="badge badge-green">在线</span>
+            {% elif row.status|default('offline') == 'busy' %}
+            <span class="badge badge-red">满档</span>
+            {% else %}
+            <span class="badge badge-dim">离线</span>
+            {% endif %}
+          </td>
+          <td class="mono">{{ row.concurrent_limit|default(1) }}</td>
+          <td>
+            {% if row.busy_periods %}
+            <div class="slot-row">
+              {% for period in row.busy_periods %}
+              <span class="slot" title="{{ '占位待确认' if period.state|default('') == 'hold' else '已确认占用' }}">{{ period.start|default('—') }}-{{ period.end|default('—') }} ×{{ period.slots|default(1) }}</span>
+              {% endfor %}
+            </div>
+            {% else %}
+            <span class="hint">空闲</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="card"><div class="empty">今日暂无档期数据</div></div>
+  {% endif %}
+</div>
+</body>
+</html>

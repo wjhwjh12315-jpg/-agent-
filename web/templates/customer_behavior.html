@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>客户画像 · 三角洲护航智能调度</title>
+<link rel="stylesheet" href="/static/styles.css">
+<style>
+    /* 仅补充 styles.css 未覆盖的页面级样式 */
+    .badge-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    .recall-box { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+    .recall-box .recall-out { flex-basis: 100%; white-space: pre-wrap; word-break: break-word; margin: 0; display: none; }
+    .detail-pre { white-space: pre-wrap; word-break: break-word; margin: 0; max-width: 620px; color: var(--text-dim); }
+</style>
+</head>
+<body>
+{% set p = profile|default({}, true) %}
+{% set flow = behaviors|default([], true) %}
+{% set days = p.get('days_since_last_order') %}
+{% set prefs = p.get('preferences') or {} %}
+{% set labels = {
+    'escort': '常点护航员',
+    'mode': '偏好模式',
+    'map': '偏好地图',
+    'time_period': '常约时段',
+    'budget': '预算档位',
+    'play_style': '打法偏好'
+} %}
+
+<div class="topbar">
+  <div class="brand">三角洲护航 · 智能调度 <small>Delta Escort AI Agent</small></div>
+  <nav class="nav-links">
+    <a href="/">约局台</a>
+    <a href="/escorts">护航员</a>
+    <a href="/schedule">档期</a>
+    <a href="/orders">订单</a>
+    <a href="/knowledge">知识库</a>
+    <a href="/customer" class="active">客户画像</a>
+  </nav>
+</div>
+
+<div class="container container-wide">
+  <div class="page-head">
+    <div>
+      <h1>客户画像</h1>
+      <div class="sub">客户 {{ p.get('customer_id', 'default_customer') }} · 近 90 天下单与咨询行为</div>
+    </div>
+  </div>
+
+  {% if error|default('') %}
+  <div class="error-box">加载失败：{{ error }}</div>
+  {% endif %}
+
+  <div class="grid grid-3" style="margin-bottom:16px">
+    <div class="card">
+      <div class="stat-label">累计下单</div>
+      <div class="stat">{{ p.get('total_orders', 0) }}</div>
+    </div>
+    <div class="card">
+      <div class="stat-label">累计咨询</div>
+      <div class="stat">{{ p.get('consultations', 0) }}</div>
+    </div>
+    <div class="card">
+      <div class="stat-label">距上次下单</div>
+      <div class="stat">{% if days is not none %}{{ days }}{% else %}—{% endif %}</div>
+      <div class="stat-label">{% if days is not none %}天{% else %}暂无下单记录{% endif %}</div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:16px">
+    <div class="card-title">偏好标签</div>
+    {% if prefs %}
+    <div class="badge-row">
+      {% for key, value in prefs.items() %}
+      <span class="badge badge-accent">{{ labels.get(key, key) }}：{{ value }}</span>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="hint">暂无偏好记录</div>
+    {% endif %}
+    <div class="hint" style="margin-top:10px">
+      常点护航员：{{ p.get('favorite_escort') or '—' }}
+      · 常玩模式：{{ p.get('favorite_mode') or '—' }}
+      · 常玩地图：{{ p.get('favorite_map') or '—' }}
+      · 高峰时段：{{ (p.get('favorite_hour') ~ ':00') if p.get('favorite_hour') is not none else '—' }}
+    </div>
+  </div>
+
+  {% if p.get('should_recall') %}
+  <div class="error-box recall-box">
+    <span>该客户已 {{ days or 0 }} 天未下单，可发起召回</span>
+    <button type="button" class="btn btn-sm btn-danger" id="recallBtn">生成召回消息</button>
+    <pre class="mono recall-out" id="recallOut"></pre>
+  </div>
+  {% endif %}
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>时间</th>
+          <th>类型</th>
+          <th>详情</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% if flow %}
+          {% for b in flow %}
+          <tr>
+            <td class="mono">{{ b.created_at.strftime('%m-%d %H:%M') if b.created_at else '—' }}</td>
+            <td>
+              {% if b.action_type == 'order' %}
+              <span class="badge badge-green">下单</span>
+              {% elif b.action_type == 'consultation' %}
+              <span class="badge badge-blue">咨询</span>
+              {% elif b.action_type == 'cancel' %}
+              <span class="badge badge-dim">取消</span>
+              {% elif b.action_type == 'aftersale' %}
+              <span class="badge badge-red">售后</span>
+              {% else %}
+              <span class="badge badge-dim">{{ b.action_type|default('未知') }}</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if b.action_data %}
+              <pre class="mono detail-pre" data-json='{{ b.action_data|tojson }}'></pre>
+              {% else %}
+              <span class="hint">—</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        {% else %}
+          <tr>
+            <td colspan="3"><div class="empty">暂无行为记录</div></td>
+          </tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+(function () {
+    'use strict';
+
+    document.querySelectorAll('[data-json]').forEach(function (el) {
+        var raw = el.getAttribute('data-json') || '';
+        var text = raw;
+        try {
+            text = JSON.stringify(JSON.parse(raw));
+        } catch (ignore) {
+            text = raw;
+        }
+        el.textContent = text.length > 120 ? text.slice(0, 120) + '…' : text;
+    });
+
+    function detailOf(body, fallback) {
+        if (!body) { return fallback; }
+        if (typeof body.detail === 'string' && body.detail) { return body.detail; }
+        if (typeof body.error === 'string' && body.error) { return body.error; }
+        if (body.detail) { return JSON.stringify(body.detail); }
+        if (body.message) { return String(body.message); }
+        return fallback;
+    }
+
+    async function apiJson(url, options) {
+        var res = await fetch(url, options || {});
+        if (!res.ok) {
+            var detail = '';
+            try {
+                var body = await res.json();
+                detail = detailOf(body, '');
+            } catch (ignore) {
+                detail = '';
+            }
+            throw new Error(detail || ('请求失败（HTTP ' + res.status + '）'));
+        }
+        return res.json();
+    }
+
+    var recallBtn = document.getElementById('recallBtn');
+    var recallOut = document.getElementById('recallOut');
+
+    if (recallBtn && recallOut) {
+        recallBtn.addEventListener('click', async function () {
+            recallBtn.disabled = true;
+            recallOut.style.display = 'block';
+            recallOut.textContent = '生成中…';
+            try {
+                var body = await apiJson('/api/customer/recall', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ customer_id: 'default_customer' })
+                });
+                var data = (body && body.data) || {};
+                recallOut.textContent = data.message || data.reason || (body && body.message) || '没有可用的召回文案';
+            } catch (err) {
+                recallOut.textContent = '生成失败：' + err.message;
+                alert(err.message);
+            } finally {
+                recallBtn.disabled = false;
+            }
+        });
+    }
+})();
+</script>
+</body>
+</html>

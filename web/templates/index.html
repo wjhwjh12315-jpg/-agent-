@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>约局台 · 三角洲护航智能调度</title>
+<link rel="stylesheet" href="/static/styles.css">
+<style>
+    /* 仅补充 styles.css 未覆盖的页面级样式 */
+    .bubble-list { display: flex; flex-direction: column; gap: 6px; }
+    .check-row { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 13px; margin-bottom: 8px; cursor: pointer; }
+    .check-row input { width: auto; margin: 0; }
+    .quote-explain { white-space: pre-wrap; word-break: break-word; font-family: var(--mono); font-size: 12.5px; line-height: 1.6; color: var(--text); background: var(--bg-soft); border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-top: 12px; }
+    .mini-order .name { font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="topbar">
+  <div class="brand">三角洲护航 · 智能调度 <small>Delta Escort AI Agent</small></div>
+  <nav class="nav-links">
+    <a href="/" class="active">约局台</a>
+    <a href="/escorts">护航员</a>
+    <a href="/schedule">档期</a>
+    <a href="/orders">订单</a>
+    <a href="/knowledge">知识库</a>
+    <a href="/customer">客户画像</a>
+  </nav>
+</div>
+
+<div class="container container-wide">
+  <div class="page-head">
+    <div>
+      <h1>约局台</h1>
+      <div class="sub">说清模式、时间和局数，客服直接报价、查档期、落单</div>
+    </div>
+    <button type="button" class="btn btn-sm" id="resetChat">🧹 清空对话</button>
+  </div>
+
+  <div class="chat-shell">
+    <div class="chat-panel">
+      <div class="chat-log" id="chatLog">
+        <div class="msg msg-bot">
+          <div class="msg-role">护航客服</div>
+          <div class="bubble-list">
+            <div class="bubble">这里是护航工作室。你可以直接说需求，比如：今晚九点，烽火地带，保底三局 / 全面战场冲段，五局，找个稳一点的。套餐、价格、能不能退，也都可以问。</div>
+          </div>
+        </div>
+      </div>
+      <form class="chat-input" id="chatForm" autocomplete="off">
+        <input type="text" id="chatText" maxlength="500" placeholder="例如：今晚九点，烽火地带，保底三局，找个稳一点的">
+        <button type="submit" class="btn btn-primary" id="sendBtn">发送</button>
+      </form>
+    </div>
+
+    <div class="side-panel">
+      <div class="card">
+        <div class="card-title">报价试算</div>
+        <form id="quoteForm">
+          <div class="field">
+            <label for="qMode">模式</label>
+            <select id="qMode">
+              <option value="烽火地带">烽火地带</option>
+              <option value="全面战场">全面战场</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="qPackage">套餐</label>
+            <select id="qPackage">
+              <option value="新客特惠累计单">新客特惠累计单</option>
+              <option value="单局赌约单">单局赌约单</option>
+              <option value="清图单">清图单</option>
+              <option value="监狱单">监狱单</option>
+              <option value="特色赌红单">特色赌红单</option>
+              <option value="连撤赌约单">连撤赌约单</option>
+              <option value="排位冲段">排位冲段（按局）</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="qTargetW">保底收益（W）</label>
+            <input type="number" id="qTargetW" value="1000" min="1" step="10">
+          </div>
+          <div class="field">
+            <label for="qRounds">局数（仅排位冲段）</label>
+            <input type="number" id="qRounds" value="3" min="1" max="20" step="1">
+          </div>
+          <div class="field">
+            <label for="qPlatform">端</label>
+            <select id="qPlatform">
+              <option value="手游">手游</option>
+              <option value="PC">PC</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="qCount">单护 / 双护</label>
+            <select id="qCount">
+              <option value="1">单护（双护价 7 折）</option>
+              <option value="2">双护（价格更高，更稳）</option>
+            </select>
+          </div>
+          <button type="submit" class="btn btn-primary" style="width:100%;justify-content:center" id="quoteBtn">试算</button>
+        </form>
+        <div id="quoteOut" class="quote-explain" style="display:none"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">今日在岗</div>
+        <div id="onlineList"><div class="hint">加载中…</div></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">最近订单</div>
+        <div id="recentOrders"><div class="hint">加载中…</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+    'use strict';
+
+    const STATUS = {
+        pending: { label: '待确认', cls: 'badge badge-dim' },
+        dispatched: { label: '已派单', cls: 'badge badge-blue' },
+        ongoing: { label: '进行中', cls: 'badge badge-accent' },
+        completed: { label: '已完成', cls: 'badge badge-green' },
+        cancelled: { label: '已取消', cls: 'badge badge-dim' },
+        aftersale: { label: '售后中', cls: 'badge badge-red' }
+    };
+
+    var chatLog = document.getElementById('chatLog');
+    var chatForm = document.getElementById('chatForm');
+    var chatText = document.getElementById('chatText');
+    var sendBtn = document.getElementById('sendBtn');
+    var resetBtn = document.getElementById('resetChat');
+    var welcomeHtml = chatLog.innerHTML;
+    var sending = false;
+
+    var SESSION_KEY = 'dse_session_id';
+    var LOG_KEY = 'dse_chat_log';
+    var PENDING_KEY = 'dse_pending_job';
+    var MAX_LOG = 60;
+
+    function newSessionId() {
+        if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+            return window.crypto.randomUUID();
+        }
+        return 'sess-' + Date.now().toString(16) + '-' + Math.random().toString(16).slice(2);
+    }
+
+    function readStore(key, fallback) {
+        try {
+            var value = window.localStorage.getItem(key);
+            return value === null ? fallback : value;
+        } catch (e) {
+            return fallback;
+        }
+    }
+
+    function writeStore(key, value) {
+        try { window.localStorage.setItem(key, value); } catch (e) { /* 隐私模式忽略 */ }
+    }
+
+    function removeStore(key) {
+        try { window.localStorage.removeItem(key); } catch (e) { /* 忽略 */ }
+    }
+
+    /* 会话 id 与聊天记录都持久化：
+       切到「护航员」「订单」再回来是整页重载，如果每次重新生成 session，
+       服务端那份约局草稿也会一起丢，客户得从头再说一遍需求。 */
+    var currentSession = readStore(SESSION_KEY, '') || newSessionId();
+    writeStore(SESSION_KEY, currentSession);
+
+    function loadHistory() {
+        try {
+            var raw = readStore(LOG_KEY, '');
+            var list = raw ? JSON.parse(raw) : [];
+            return Array.isArray(list) ? list : [];
+        } catch (e) {
+            return [];
+        }
+    }
+
+    var chatHistory = loadHistory();
+
+    function persistHistory() {
+        writeStore(LOG_KEY, JSON.stringify(chatHistory.slice(-MAX_LOG)));
+    }
+
+    function escapeHtml(value) {
+        return String(value === null || value === undefined ? '' : value)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function detailOf(body, fallback) {
+        if (!body) { return fallback; }
+        if (typeof body.detail === 'string' && body.detail) { return body.detail; }
+        if (typeof body.error === 'string' && body.error) { return body.error; }
+        if (body.detail) { return JSON.stringify(body.detail); }
+        if (body.message) { return String(body.message); }
+        return fallback;
+    }
+
+    async function apiJson(url, options) {
+        var res = await fetch(url, options || {});
+        if (!res.ok) {
+            var detail = '';
+            try {
+                var body = await res.json();
+                detail = detailOf(body, '');
+            } catch (ignore) {
+                detail = '';
+            }
+            throw new Error(detail || ('请求失败（HTTP ' + res.status + '）'));
+        }
+        return res.json();
+    }
+
+    function scrollToBottom() {
+        chatLog.scrollTop = chatLog.scrollHeight;
+    }
+
+    // 流式文本分段：每段以 [THOUGHT]/[REPLY]/[ERROR][机器人名] 开头
+    var SEGMENT_RE = /\[(THOUGHT|REPLY|ERROR)\](?:\[[^\]]*\])?([\s\S]*?)(?=\[(?:THOUGHT|REPLY|ERROR)\]|$)/g;
+
+    function parseSegments(text, roleFallback) {
+        var role = roleFallback || '护航客服';
+        var segments = [];
+        var matched = false;
+        var re = new RegExp(SEGMENT_RE.source, 'g');
+        var match;
+        while ((match = re.exec(text || '')) !== null) {
+            matched = true;
+            var head = /^\[[A-Z]+\](?:\[([^\]]*)\])?/.exec(match[0]);
+            if (head && head[1]) { role = head[1]; }
+            var kind = match[1].toLowerCase();
+            var body = match[2].trim();
+            if (kind !== 'error' && !body) { continue; }
+            segments.push({ kind: kind, text: body });
+        }
+        if (!matched && text && text.trim()) {
+            segments.push({ kind: 'reply', text: text.trim() });
+        }
+        return { role: role, segments: segments };
+    }
+
+    function segmentClass(kind) {
+        if (kind === 'thought') { return 'bubble thought'; }
+        if (kind === 'error') { return 'bubble error'; }
+        return 'bubble';
+    }
+
+    function buildBubbleList(segments) {
+        var list = document.createElement('div');
+        list.className = 'bubble-list';
+        if (!segments || !segments.length) {
+            var placeholder = document.createElement('div');
+            placeholder.className = 'bubble';
+            placeholder.textContent = '正在处理…';
+            list.appendChild(placeholder);
+            return list;
+        }
+        segments.forEach(function (segment) {
+            var bubble = document.createElement('div');
+            bubble.className = segmentClass(segment.kind);
+            bubble.textContent = segment.text;
+            list.appendChild(bubble);
+        });
+        return list;
+    }
+
+    function buildUserNode(text) {
+        var wrap = document.createElement('div');
+        wrap.className = 'msg msg-user';
+        var roleEl = document.createElement('div');
+        roleEl.className = 'msg-role';
+        roleEl.textContent = '我';
+        wrap.appendChild(roleEl);
+        wrap.appendChild(buildBubbleList([{ kind: 'reply', text: text }]));
+        return wrap;
+    }
+
+    function buildBotNode(role, segments) {
+        var wrap = document.createElement('div');
+        wrap.className = 'msg msg-bot';
+        var roleEl = document.createElement('div');
+        roleEl.className = 'msg-role';
+        roleEl.textContent = role || '护航客服';
+        wrap.appendChild(roleEl);
+        wrap.appendChild(buildBubbleList(segments));
+        return wrap;
+    }
+
+    function renderBotNode(node, role, segments) {
+        var roleEl = node.querySelector('.msg-role');
+        if (roleEl) { roleEl.textContent = role; }
+        var old = node.querySelector('.bubble-list');
+        var fresh = buildBubbleList(segments);
+        if (old) { node.replaceChild(fresh, old); } else { node.appendChild(fresh); }
+        scrollToBottom();
+    }
+
+    function appendUser(text) {
+        chatLog.appendChild(buildUserNode(text));
+        chatHistory.push({ role: 'user', text: text });
+        persistHistory();
+        scrollToBottom();
+    }
+
+    function renderHistory() {
+        chatLog.innerHTML = welcomeHtml;
+        chatHistory.forEach(function (entry) {
+            if (!entry || !entry.role) { return; }
+            if (entry.role === 'user') {
+                chatLog.appendChild(buildUserNode(entry.text || ''));
+            } else {
+                chatLog.appendChild(buildBotNode(entry.label, entry.segments || []));
+            }
+        });
+        scrollToBottom();
+    }
+
+    async function sendMessage(text) {
+        appendUser(text);
+
+        var botNode = buildBotNode('护航客服', []);
+        chatLog.appendChild(botNode);
+        scrollToBottom();
+
+        sending = true;
+        sendBtn.disabled = true;
+        try {
+            // 先提交任务再取结果：生成在服务端后台跑，不随页面离开而中断
+            var created = await apiJson('/api/chat/ask', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ message: text, session_id: currentSession })
+            });
+            var jobId = created && created.data ? created.data.job_id : '';
+            if (!jobId) { throw new Error('服务端没有返回任务号'); }
+            writeStore(PENDING_KEY, jobId);
+            await pollJob(jobId, botNode);
+        } catch (err) {
+            finalizeBot(botNode, '护航客服', [{ kind: 'error', text: '对话失败：' + err.message }]);
+            alert(err.message);
+        } finally {
+            sending = false;
+            sendBtn.disabled = false;
+        }
+    }
+
+    function sleep(ms) {
+        return new Promise(function (resolve) { setTimeout(resolve, ms); });
+    }
+
+    function finalizeBot(botNode, role, segments) {
+        renderBotNode(botNode, role, segments);
+        chatHistory.push({ role: 'bot', label: role, segments: segments });
+        persistHistory();
+        removeStore(PENDING_KEY);
+    }
+
+    async function pollJob(jobId, botNode) {
+        for (;;) {
+            var body = await apiJson('/api/chat/jobs/' + encodeURIComponent(jobId));
+            var data = (body && body.data) || {};
+            var parsed = parseSegments(data.text || '', '护航客服');
+            renderBotNode(botNode, parsed.role, parsed.segments);
+
+            if (data.status && data.status !== 'running') {
+                var segments = parsed.segments;
+                if (!segments.length) {
+                    segments = [{ kind: 'error', text: data.error || '服务没有返回内容，请重试。' }];
+                }
+                finalizeBot(botNode, parsed.role, segments);
+                return;
+            }
+            await sleep(400);
+        }
+    }
+
+    /* 回到页面时，如果上一个回答还在后台跑（或刚跑完没来得及展示），接着取 */
+    async function resumePending() {
+        var jobId = readStore(PENDING_KEY, '');
+        if (!jobId) { return; }
+
+        var botNode = buildBotNode('护航客服', []);
+        chatLog.appendChild(botNode);
+        scrollToBottom();
+
+        sending = true;
+        sendBtn.disabled = true;
+        try {
+            await pollJob(jobId, botNode);
+        } catch (err) {
+            removeStore(PENDING_KEY);
+            renderBotNode(botNode, '护航客服', [
+                { kind: 'error', text: '上次那个回答没取到（可能已过期）：' + err.message }
+            ]);
+        } finally {
+            sending = false;
+            sendBtn.disabled = false;
+        }
+    }
+
+    chatForm.addEventListener('submit', function (event) {
+        event.preventDefault();
+        var text = chatText.value.trim();
+        if (!text || sending) { return; }
+        chatText.value = '';
+        sendMessage(text);
+    });
+
+    resetBtn.addEventListener('click', async function () {
+        resetBtn.disabled = true;
+        try {
+            await apiJson('/chat/reset', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ session_id: currentSession })
+            });
+        } catch (err) {
+            alert(err.message);
+        } finally {
+            resetBtn.disabled = false;
+        }
+        chatHistory = [];
+        removeStore(LOG_KEY);
+        removeStore(PENDING_KEY);
+        chatLog.innerHTML = welcomeHtml;
+        chatText.value = '';
+        scrollToBottom();
+    });
+
+    var quoteForm = document.getElementById('quoteForm');
+    var quoteBtn = document.getElementById('quoteBtn');
+    var quoteOut = document.getElementById('quoteOut');
+    var qCount = document.getElementById('qCount');
+    var qPackage = document.getElementById('qPackage');
+    var qTargetW = document.getElementById('qTargetW');
+    var qRounds = document.getElementById('qRounds');
+
+    // 排位冲段按局计价，其余按保底收益计价
+    function syncPricingFields() {
+        var byRounds = qPackage.value === '排位冲段';
+        qTargetW.disabled = byRounds;
+        qRounds.disabled = !byRounds;
+    }
+    qPackage.addEventListener('change', syncPricingFields);
+    syncPricingFields();
+
+    quoteForm.addEventListener('submit', async function (event) {
+        event.preventDefault();
+        var rounds = parseInt(qRounds.value, 10);
+        if (!rounds || rounds < 1) { rounds = 1; }
+        var targetW = parseFloat(qTargetW.value);
+        if (!targetW || targetW < 1) { targetW = 1000; }
+        var count = parseInt(qCount.value, 10) || 1;
+        var payload = {
+            mode: document.getElementById('qMode').value,
+            package: qPackage.value,
+            target_w: targetW,
+            rounds: rounds,
+            platform: document.getElementById('qPlatform').value,
+            escort_count: count,
+            slots: 1
+        };
+        quoteOut.style.display = 'block';
+        quoteOut.textContent = '计算中…';
+        quoteBtn.disabled = true;
+        try {
+            var body = await apiJson('/api/orders/quote', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            var explain = body && body.data ? body.data.explain : '';
+            quoteOut.textContent = explain || '报价完成，但后端未返回明细。';
+        } catch (err) {
+            quoteOut.textContent = '试算失败：' + err.message;
+            alert(err.message);
+        } finally {
+            quoteBtn.disabled = false;
+        }
+    });
+
+    async function loadOnDuty() {
+        var box = document.getElementById('onlineList');
+        try {
+            var body = await apiJson('/api/escorts');
+            var list = body && body.data && body.data.escorts ? body.data.escorts : [];
+            var active = list.filter(function (escort) {
+                return escort && escort.status !== 'offline';
+            });
+            box.innerHTML = '';
+            if (!active.length) {
+                box.innerHTML = '<div class="empty">当前没有在岗护航员</div>';
+                return;
+            }
+            active.forEach(function (escort) {
+                var row = document.createElement('div');
+                row.className = 'mini-order';
+                row.innerHTML = '<div class="row"><span class="name"></span><span class="badge"></span></div><div class="hint"></div>';
+                row.querySelector('.name').textContent = escort.name || '—';
+                var badge = row.querySelector('.badge');
+                if (escort.status === 'busy') {
+                    badge.className = 'badge badge-red';
+                    badge.textContent = '满';
+                } else {
+                    badge.className = 'badge badge-green';
+                    badge.textContent = '在线';
+                }
+                row.querySelector('.hint').textContent = (escort.tier || '—') + ' · ' + (escort.rank_tier || '—');
+                box.appendChild(row);
+            });
+        } catch (err) {
+            box.innerHTML = '<div class="empty">在岗信息加载失败</div>';
+            alert(err.message);
+        }
+    }
+
+    async function loadRecentOrders() {
+        var box = document.getElementById('recentOrders');
+        try {
+            var body = await apiJson('/api/orders?limit=5');
+            var list = body && body.data && body.data.orders ? body.data.orders : [];
+            box.innerHTML = '';
+            if (!list.length) {
+                box.innerHTML = '<div class="empty">还没有订单</div>';
+                return;
+            }
+            list.forEach(function (order) {
+                var row = document.createElement('div');
+                row.className = 'mini-order';
+                row.innerHTML = '<div class="row"><span class="mono"></span><span class="badge"></span></div><div class="hint"></div>';
+                row.querySelector('.mono').textContent = order.order_no || '—';
+                var status = STATUS[order.status] || { label: order.status || '未知', cls: 'badge badge-dim' };
+                var badge = row.querySelector('.badge');
+                badge.className = status.cls;
+                badge.textContent = status.label;
+                row.querySelector('.hint').textContent = (order.escort_name || '未派单') + ' · ' + (order.start_time || '时间待定');
+                box.appendChild(row);
+            });
+        } catch (err) {
+            box.innerHTML = '<div class="empty">最近订单加载失败</div>';
+            alert(err.message);
+        }
+    }
+
+    renderHistory();
+    resumePending();
+    loadOnDuty();
+    loadRecentOrders();
+})();
+</script>
+</body>
+</html>

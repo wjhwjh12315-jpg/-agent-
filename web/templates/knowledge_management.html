@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>知识库 · 三角洲护航智能调度</title>
+<link rel="stylesheet" href="/static/styles.css">
+<style>
+    /* 仅补充 styles.css 未覆盖的页面级样式 */
+    .badge-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    .content-cell { max-width: 560px; line-height: 1.55; }
+    .search-row { display: flex; gap: 10px; align-items: center; }
+    .search-row input { flex: 1; }
+    .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+</style>
+</head>
+<body>
+{% set docs = documents|default([], true) %}
+{% set cats = ['套餐与价格', '服务规则', '玩法攻略', '风险告知', '营业与流程'] %}
+
+<div class="topbar">
+  <div class="brand">三角洲护航 · 智能调度 <small>Delta Escort AI Agent</small></div>
+  <nav class="nav-links">
+    <a href="/">约局台</a>
+    <a href="/escorts">护航员</a>
+    <a href="/schedule">档期</a>
+    <a href="/orders">订单</a>
+    <a href="/knowledge" class="active">知识库</a>
+    <a href="/customer">客户画像</a>
+  </nav>
+</div>
+
+<div class="container container-wide">
+  <div class="page-head">
+    <div>
+      <h1>知识库</h1>
+      <div class="sub">共 {{ docs|length }} 条知识条目 · 支撑客服话术、套餐价格与规则问答</div>
+    </div>
+  </div>
+
+  {% if not (embedding_ready|default(false)) %}
+  <div class="hint" style="margin-bottom:12px">当前未配置 Embedding，语义检索已降级为关键词匹配</div>
+  {% endif %}
+
+  {% if error|default('') %}
+  <div class="error-box">加载失败：{{ error }}</div>
+  {% endif %}
+
+  <div class="card" style="margin-bottom:16px">
+    <div class="card-title">检索</div>
+    <form id="searchForm" class="search-row">
+      <input type="search" id="searchQuery" placeholder="输入问题，例如：保底撤离怎么算、能不能退" maxlength="200">
+      <button type="submit" class="btn btn-primary" id="searchBtn">搜索</button>
+    </form>
+    <div id="searchResults" class="grid grid-2" style="margin-top:16px"></div>
+  </div>
+
+  <div class="card" style="margin-bottom:16px">
+    <div class="card-title">新增条目</div>
+    <form id="addForm">
+      <div class="field">
+        <label for="kContent">内容</label>
+        <textarea id="kContent" rows="4" placeholder="例如：保底撤离套餐 198 元 3 局，未达保底按差额补局，不退现。" required></textarea>
+      </div>
+      <div class="form-row">
+        <div class="field" style="margin-bottom:14px">
+          <label for="kCategory">分类</label>
+          <select id="kCategory">
+            {% for c in cats %}
+            <option value="{{ c }}">{{ c }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field" style="margin-bottom:14px">
+          <label for="kKeywords">关键词（逗号分隔）</label>
+          <input type="text" id="kKeywords" placeholder="保底, 撤离, 补局">
+        </div>
+      </div>
+      <button type="submit" class="btn btn-primary" id="addBtn">保存条目</button>
+    </form>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>分类</th>
+          <th>内容</th>
+          <th>关键词</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% if docs %}
+          {% for d in docs %}
+          {% set text = d.content|default('', true) %}
+          <tr>
+            <td class="mono">{{ d.id }}</td>
+            <td>
+              <span class="badge badge-accent">{{ d.category|default('未分类') }}</span>
+              {% if not (d.is_active|default(true)) %}<span class="badge badge-dim">已停用</span>{% endif %}
+            </td>
+            <td class="content-cell" title="{{ text }}">{{ text[:60] }}{% if text|length > 60 %}…{% endif %}</td>
+            <td>
+              <div class="badge-row">
+                {% for kw in (d.keywords or []) %}
+                <span class="badge badge-dim">{{ kw }}</span>
+                {% endfor %}
+                {% if not d.keywords %}<span class="hint">—</span>{% endif %}
+              </div>
+            </td>
+            <td>
+              <button type="button" class="btn btn-sm btn-danger" data-del="{{ d.id }}">删除</button>
+            </td>
+          </tr>
+          {% endfor %}
+        {% else %}
+          <tr>
+            <td colspan="5"><div class="empty">知识库还没有条目，先在上方新增一条。</div></td>
+          </tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+(function () {
+    'use strict';
+
+    function detailOf(body, fallback) {
+        if (!body) { return fallback; }
+        if (typeof body.detail === 'string' && body.detail) { return body.detail; }
+        if (typeof body.error === 'string' && body.error) { return body.error; }
+        if (body.detail) { return JSON.stringify(body.detail); }
+        if (body.message) { return String(body.message); }
+        return fallback;
+    }
+
+    async function apiJson(url, options) {
+        var res = await fetch(url, options || {});
+        if (!res.ok) {
+            var detail = '';
+            try {
+                var body = await res.json();
+                detail = detailOf(body, '');
+            } catch (ignore) {
+                detail = '';
+            }
+            throw new Error(detail || ('请求失败（HTTP ' + res.status + '）'));
+        }
+        return res.json();
+    }
+
+    var searchForm = document.getElementById('searchForm');
+    var searchQuery = document.getElementById('searchQuery');
+    var searchBtn = document.getElementById('searchBtn');
+    var searchResults = document.getElementById('searchResults');
+
+    function renderResults(list) {
+        searchResults.innerHTML = '';
+        if (!list.length) {
+            var empty = document.createElement('div');
+            empty.className = 'empty';
+            empty.textContent = '没有命中条目，换个说法再试。';
+            searchResults.appendChild(empty);
+            return;
+        }
+        list.forEach(function (item) {
+            var card = document.createElement('div');
+            card.className = 'card';
+
+            var meta = document.createElement('div');
+            meta.className = 'hint';
+            meta.style.marginBottom = '8px';
+            var score = (item.score === null || item.score === undefined) ? '—' : item.score;
+            var how = item.match === 'keyword' ? '关键词匹配' : '语义匹配';
+            meta.textContent = (item.category || '未分类') + ' · ' + how + ' · 相关度 ' + score;
+
+            var content = document.createElement('div');
+            content.style.whiteSpace = 'pre-wrap';
+            content.textContent = item.content || '';
+
+            card.appendChild(meta);
+            card.appendChild(content);
+            searchResults.appendChild(card);
+        });
+    }
+
+    searchForm.addEventListener('submit', async function (event) {
+        event.preventDefault();
+        var query = searchQuery.value.trim();
+        if (!query) {
+            alert('请输入检索内容');
+            return;
+        }
+        searchResults.innerHTML = '<div class="hint">检索中…</div>';
+        searchBtn.disabled = true;
+        try {
+            var body = await apiJson('/api/knowledge/search', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ query: query, top_k: 5 })
+            });
+            var list = body && body.data && body.data.results ? body.data.results : [];
+            renderResults(list);
+        } catch (err) {
+            searchResults.innerHTML = '<div class="empty">检索失败</div>';
+            alert(err.message);
+        } finally {
+            searchBtn.disabled = false;
+        }
+    });
+
+    var addForm = document.getElementById('addForm');
+    var addBtn = document.getElementById('addBtn');
+
+    addForm.addEventListener('submit', async function (event) {
+        event.preventDefault();
+        var content = document.getElementById('kContent').value.trim();
+        if (!content) {
+            alert('请填写知识内容');
+            return;
+        }
+        var keywords = document.getElementById('kKeywords').value
+            .split(/[,，、;；\s]+/)
+            .map(function (word) { return word.trim(); })
+            .filter(function (word) { return !!word; });
+        var payload = {
+            content: content,
+            category: document.getElementById('kCategory').value,
+            keywords: keywords
+        };
+        addBtn.disabled = true;
+        try {
+            await apiJson('/api/knowledge', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            location.reload();
+        } catch (err) {
+            addBtn.disabled = false;
+            alert(err.message);
+        }
+    });
+
+    document.querySelectorAll('[data-del]').forEach(function (btn) {
+        btn.addEventListener('click', async function () {
+            var id = btn.getAttribute('data-del');
+            if (!window.confirm('确定删除这条知识吗？')) { return; }
+            btn.disabled = true;
+            try {
+                await apiJson('/api/knowledge/' + encodeURIComponent(id), {
+                    method: 'DELETE',
+                    headers: { 'Content-Type': 'application/json' }
+                });
+                location.reload();
+            } catch (err) {
+                btn.disabled = false;
+                alert(err.message);
+            }
+        });
+    });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,1520 @@
+{
+  "info": {
+    "name": "Delta Escort AI Agent",
+    "description": "《三角洲行动》护航派单系统的接口集合。\n\n**使用前**\n1. 启动服务：`powershell -ExecutionPolicy Bypass -File .\\run.ps1`（默认 8000）\n2. 确认集合变量 `baseUrl`\n3. 建议直接 **Run folder → 02 报价 · 下单 · 状态流转**，它按真实业务顺序编排\n\n**时间**\n开局时间必须晚于当前且落在营业时段（12:00 至次日 02:00）。集合级 Pre-request 每次运行会随机挑一个未来日期，算出 `{{slotA}}`（20:00）与 `{{slotB}}`（22:00），所以随时可跑、反复跑也不容易撞档期。\n\n**重要**\n02 文件夹的请求顺序 = 真实业务流程（建单 → 改约 → 派单 → 开局 → 完成 → 售后）。单独乱序点某一条，可能因为订单状态不匹配而被状态机拒绝（400），这是正确行为。",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:8000"
+    },
+    {
+      "key": "escort_id",
+      "value": "1"
+    },
+    {
+      "key": "order_id",
+      "value": ""
+    },
+    {
+      "key": "order_no",
+      "value": ""
+    },
+    {
+      "key": "job_id",
+      "value": ""
+    },
+    {
+      "key": "doc_id",
+      "value": "1"
+    },
+    {
+      "key": "bookDay",
+      "value": ""
+    },
+    {
+      "key": "slotA",
+      "value": ""
+    },
+    {
+      "key": "slotB",
+      "value": ""
+    },
+    {
+      "key": "runId",
+      "value": ""
+    },
+    {
+      "key": "session_id",
+      "value": ""
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// 每次运行随机挑一个未来日期，避免反复跑把同一时段占满",
+          "const pad = (n) => String(n).padStart(2, '0');",
+          "const d = new Date();",
+          "d.setDate(d.getDate() + 1 + Math.floor(Math.random() * 5));",
+          "const day = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());",
+          "pm.collectionVariables.set('bookDay', day);",
+          "pm.collectionVariables.set('slotA', day + ' 20:00');",
+          "pm.collectionVariables.set('slotB', day + ' 22:00');",
+          "if (!pm.collectionVariables.get('runId')) {",
+          "    pm.collectionVariables.set('runId', 'pm-' + Date.now().toString(36));",
+          "    pm.collectionVariables.set('session_id', 'pm-' + Date.now().toString(36));",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "00 运维",
+      "item": [
+        {
+          "name": "健康检查",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/healthz",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "healthz"
+              ]
+            },
+            "description": "看服务是否就绪、有没有配 LLM / Embedding、知识库条数与索引状态。\n\n`llm_configured=false` 时对话与咨询接口不可用，其余接口正常。"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "01 护航员",
+      "item": [
+        {
+          "name": "护航员列表",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/escorts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "escorts"
+              ]
+            },
+            "description": "含性别、档位、擅长模式/地图、可带人数、是否接上号。"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });",
+                  "const d = pm.response.json().data || {};",
+                  "if (d.escorts && d.escorts.length) { pm.collectionVariables.set('escort_id', String(d.escorts[0].id)); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "某时段可接单的护航员",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/escorts/available?mode=烽火地带&start={{slotA}}&slots=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "escorts",
+                "available"
+              ],
+              "query": [
+                {
+                  "key": "mode",
+                  "value": "烽火地带",
+                  "description": "玩法"
+                },
+                {
+                  "key": "start",
+                  "value": "{{slotA}}",
+                  "description": "开始时间"
+                },
+                {
+                  "key": "slots",
+                  "value": "1",
+                  "description": "本单占几个席位"
+                }
+              ]
+            },
+            "description": "`slots` 指同一局带几个老板（席位），不是护航员人数。"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "今日档期看板",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/escorts/board/today",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "escorts",
+                "board",
+                "today"
+              ]
+            },
+            "description": "每位护航员今日的占用段（含席位与订单号）。"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "护航员详情",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/escorts/{{escort_id}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "escorts",
+                "{{escort_id}}"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "护航员今日档期",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/escorts/{{escort_id}}/schedule",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "escorts",
+                "{{escort_id}}",
+                "schedule"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "02 报价 · 下单 · 状态流转",
+      "description": "**顺序即业务**：建单 → 详情 → 改约 → 派单 → 开局 → 完成 → 售后 → 双护建单 → 取消。\n\n单独乱序执行会因订单状态不匹配被拒绝（400），这是状态机的正确行为。",
+      "item": [
+        {
+          "name": "1. 报价试算 · 单护",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/quote",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "quote"
+              ]
+            },
+            "description": "只算价不落单。新客特惠累计单 1000W 手游：双护价 68 元，单护按 7 折 = 47.6 元。\n\n**请求体**\n```json\n{\n  \"package\": \"新客特惠累计单\",\n  \"target_w\": 1000,\n  \"platform\": \"手游\",\n  \"escort_count\": 1,\n  \"urgent\": false,\n  \"slots\": 1\n}\n```",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"package\": \"新客特惠累计单\",\n  \"target_w\": 1000,\n  \"platform\": \"手游\",\n  \"escort_count\": 1,\n  \"slots\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2. 报价试算 · 双护",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/quote",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "quote"
+              ]
+            },
+            "description": "同一档位双护价 68 元。**双护一定比单护贵**（单护是双护的 70%）。\n\n改成 `\"platform\": \"PC\"` 可以看到 PC 端更贵（89 元）。\n\n**请求体**\n```json\n{\n  \"package\": \"新客特惠累计单\",\n  \"target_w\": 1000,\n  \"platform\": \"手游\",\n  \"escort_count\": 2,\n  \"urgent\": false,\n  \"slots\": 1\n}\n```",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"package\": \"新客特惠累计单\",\n  \"target_w\": 1000,\n  \"platform\": \"手游\",\n  \"escort_count\": 2,\n  \"slots\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3. 创建订单（单护）",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "description": "API 直接建单等同于客户已确认（「先出摘要再确认」是 Agent 侧交互）。\n\n成功会写入 `order_id`；失败时测试脚本会打出后端返回的原因。\n\n**请求体**\n```json\n{\n  \"customer_id\": \"postman\",\n  \"mode\": \"烽火地带\",\n  \"package\": \"新客特惠累计单\",\n  \"target_w\": 1000,\n  \"platform\": \"手游\",\n  \"start_time\": \"{{slotA}}\",\n  \"escort_name\": \"小满\",\n  \"slots\": 1,\n  \"session_id\": \"{{runId}}\"\n}\n```",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customer_id\": \"postman\",\n  \"mode\": \"烽火地带\",\n  \"package\": \"新客特惠累计单\",\n  \"target_w\": 1000,\n  \"platform\": \"手游\",\n  \"start_time\": \"{{slotA}}\",\n  \"escort_name\": \"小满\",\n  \"slots\": 1,\n  \"session_id\": \"{{runId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });",
+                  "const body = pm.response.json();",
+                  "const data = body.data || {};",
+                  "pm.test('业务成功', function () {",
+                  "    pm.expect(data.ok, body.message || '业务失败').to.eql(true);",
+                  "});",
+                  "if (data.ok && data.order) {",
+                  "    pm.collectionVariables.set('order_id', String(data.order.id));",
+                  "    pm.collectionVariables.set('order_no', String(data.order.order_no));",
+                  "    console.log('新订单', data.order.order_no);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4. 订单详情",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/{{order_id}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "{{order_id}}"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "5. 改约（20:00 → 22:00）",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/reschedule",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "reschedule"
+              ]
+            },
+            "description": "开局前 2 小时以上免费。新时段约不上会整体回滚，不会把原档期改丢。\n\n**请求体**\n```json\n{\n  \"order_id\": \"{{order_id}}\",\n  \"new_start\": \"{{slotB}}\"\n}\n```",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"order_id\": \"{{order_id}}\",\n  \"new_start\": \"{{slotB}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });",
+                  "const d = pm.response.json().data || {};",
+                  "if (d && d.start_time) { console.log('改约后开局:', d.start_time); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "6. 订单列表",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders?limit=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "description": "最多 200"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "7. 订单看板统计",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/summary",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "summary"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "8. 确认定金并派单",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/{{order_id}}/dispatch",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "{{order_id}}",
+                "dispatch"
+              ]
+            },
+            "description": "pending → dispatched，占位档期转正式占用、定金标记已付。"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "9. 标记开局",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/{{order_id}}/start",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "{{order_id}}",
+                "start"
+              ]
+            },
+            "description": "dispatched → ongoing。"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "10. 标记完成",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/{{order_id}}/complete",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "{{order_id}}",
+                "complete"
+              ]
+            },
+            "description": "ongoing → completed，释放档期。"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "11. 转售后",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/{{order_id}}/aftersale",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "{{order_id}}",
+                "aftersale"
+              ]
+            },
+            "description": "completed → aftersale。"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "12. 售后结案（补 1 局）",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/aftersale/resolve",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "aftersale",
+                "resolve"
+              ]
+            },
+            "description": "`compensate_rounds` 为补的局数，0 表示直接结案。\n\n**请求体**\n```json\n{\n  \"order_id\": \"{{order_id}}\",\n  \"compensate_rounds\": 1\n}\n```",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"order_id\": \"{{order_id}}\",\n  \"compensate_rounds\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "13. 创建订单（双护）",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "description": "`escort_ids` 传两位护航员 id。上面那单已完成后释放了档期，这里可复用同一时段。\n\n如果这两位恰好被占，改成别的 id 或改单护即可。\n\n**请求体**\n```json\n{\n  \"customer_id\": \"postman\",\n  \"mode\": \"烽火地带\",\n  \"package\": \"新客特惠累计单\",\n  \"target_w\": 1000,\n  \"platform\": \"手游\",\n  \"start_time\": \"{{slotA}}\",\n  \"escort_ids\": [\n    1,\n    8\n  ],\n  \"slots\": 1,\n  \"session_id\": \"{{runId}}\"\n}\n```",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customer_id\": \"postman\",\n  \"mode\": \"烽火地带\",\n  \"package\": \"新客特惠累计单\",\n  \"target_w\": 1000,\n  \"platform\": \"手游\",\n  \"start_time\": \"{{slotA}}\",\n  \"escort_ids\": [\n    1,\n    8\n  ],\n  \"slots\": 1,\n  \"session_id\": \"{{runId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });",
+                  "const body = pm.response.json();",
+                  "const data = body.data || {};",
+                  "pm.test('业务成功', function () {",
+                  "    pm.expect(data.ok, body.message || '业务失败').to.eql(true);",
+                  "});",
+                  "if (data.ok && data.order) {",
+                  "    pm.collectionVariables.set('order_id', String(data.order.id));",
+                  "    pm.collectionVariables.set('order_no', String(data.order.order_no));",
+                  "    console.log('新订单', data.order.order_no);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "14. 取消订单（双护）",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/{{order_id}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "{{order_id}}",
+                "cancel"
+              ]
+            },
+            "description": "pending / dispatched 可取消；已付定金的自动标记退款，同时释放两位护航员的档期。\n\n**请求体**\n```json\n{\n  \"reason\": \"客户临时有事\"\n}\n```",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"客户临时有事\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "03 对话（后台任务）",
+      "item": [
+        {
+          "name": "1. 提交问题（后台生成）",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/chat/ask",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "chat",
+                "ask"
+              ]
+            },
+            "description": "立刻返回 `job_id`，生成在服务端后台跑，切页面也不中断。\n\n未配 LLM 时返回一条降级提示文本，`status` 仍是 done。\n\n**请求体**\n```json\n{\n  \"message\": \"你好\",\n  \"session_id\": \"{{session_id}}\"\n}\n```",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"你好\",\n  \"session_id\": \"{{session_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });",
+                  "const body = pm.response.json();",
+                  "const data = body.data || {};",
+                  "if (data.job_id) { pm.collectionVariables.set('job_id', String(data.job_id)); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2. 查询回答进度",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/chat/jobs/{{job_id}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "chat",
+                "jobs",
+                "{{job_id}}"
+              ]
+            },
+            "description": "`status` 为 running 时 `text` 逐步变长；done / error 为结束。\n\n文本带 `[THOUGHT][机器人名]` 与 `[REPLY][机器人名]` 标记，前端据此分段。"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3. 问一单（走完整约局流程）",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/chat/ask",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "chat",
+                "ask"
+              ]
+            },
+            "description": "进入逐项追问 / 摘要确认流程。保持同一个 `session_id` 才接得上草稿。\n\n接着用第 2 条轮询；下一句可以发「三局，新手带飞，要女护航员」，再发「可以」成单。\n\n**请求体**\n```json\n{\n  \"message\": \"帮我约个明天晚上八点的烽火打手，双护\",\n  \"session_id\": \"{{session_id}}\"\n}\n```",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"message\": \"帮我约个明天晚上八点的烽火打手，双护\",\n  \"session_id\": \"{{session_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });",
+                  "const body = pm.response.json();",
+                  "const data = body.data || {};",
+                  "if (data.job_id) { pm.collectionVariables.set('job_id', String(data.job_id)); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4. 任务与会话统计",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/chat/jobs",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "chat",
+                "jobs"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "5. 重置会话",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/chat/reset",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "chat",
+                "reset"
+              ]
+            },
+            "description": "清掉服务端约局草稿与对话状态（不影响已建订单）。\n\n**请求体**\n```json\n{\n  \"session_id\": \"{{session_id}}\"\n}\n```",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"session_id\": \"{{session_id}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "04 咨询 · 分类",
+      "item": [
+        {
+          "name": "知识咨询（非流式）",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/consultation/ask",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "consultation",
+                "ask"
+              ]
+            },
+            "description": "RAG：检索知识库后由模型回答。需要配置 LLM。\n\n**请求体**\n```json\n{\n  \"question\": \"双护怎么算钱？\",\n  \"customer_id\": \"default_customer\"\n}\n```",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"双护怎么算钱？\",\n  \"customer_id\": \"default_customer\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "意图分类",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/task/classify",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "task",
+                "classify"
+              ]
+            },
+            "description": "只分类不触发下游：order / query / aftersale / other。\n\n**请求体**\n```json\n{\n  \"text\": \"我想约明天晚上的护航\"\n}\n```",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"我想约明天晚上的护航\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "05 知识库",
+      "item": [
+        {
+          "name": "知识条目列表",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/knowledge",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "knowledge"
+              ]
+            },
+            "description": "含分类统计与 `embedding_ready`（false 表示检索降级为关键词匹配）。"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });",
+                  "const d = pm.response.json().data || {};",
+                  "if (d.documents && d.documents.length) { pm.collectionVariables.set('doc_id', String(d.documents[0].id)); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "检索知识库",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/knowledge/search",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "knowledge",
+                "search"
+              ]
+            },
+            "description": "向量检索（归一化余弦）；不可用时退化为关键词匹配，结果里 `match` 字段会标明。\n\n**请求体**\n```json\n{\n  \"query\": \"双护怎么算钱\",\n  \"top_k\": 3\n}\n```",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"双护怎么算钱\",\n  \"top_k\": 3\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "新增知识",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/knowledge",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "knowledge"
+              ]
+            },
+            "description": "`keywords` 会一起参与向量编码，建议覆盖客户的口语说法。\n\n**请求体**\n```json\n{\n  \"content\": \"周末档期紧张，建议提前一天预约。\",\n  \"category\": \"服务规则\",\n  \"keywords\": [\n    \"周末\",\n    \"预约\",\n    \"排队\"\n  ]\n}\n```",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"content\": \"周末档期紧张，建议提前一天预约。\",\n  \"category\": \"服务规则\",\n  \"keywords\": [\n    \"周末\",\n    \"预约\",\n    \"排队\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });",
+                  "const body = pm.response.json();",
+                  "const data = body.data || {};",
+                  "if (data.id) { pm.collectionVariables.set('doc_id', String(data.id)); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "知识详情",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/knowledge/{{doc_id}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "knowledge",
+                "{{doc_id}}"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "更新知识",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/knowledge/{{doc_id}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "knowledge",
+                "{{doc_id}}"
+              ]
+            },
+            "description": "\n\n**请求体**\n```json\n{\n  \"content\": \"周末与节假日档期紧张，建议提前一天预约。\",\n  \"category\": \"服务规则\",\n  \"keywords\": [\n    \"周末\",\n    \"节假日\",\n    \"预约\"\n  ]\n}\n```",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"content\": \"周末与节假日档期紧张，建议提前一天预约。\",\n  \"category\": \"服务规则\",\n  \"keywords\": [\n    \"周末\",\n    \"节假日\",\n    \"预约\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "删除知识（软删）",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/knowledge/{{doc_id}}?soft=true",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "knowledge",
+                "{{doc_id}}"
+              ],
+              "query": [
+                {
+                  "key": "soft",
+                  "value": "true",
+                  "description": "true=软删，false=物理删"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "06 客户画像",
+      "item": [
+        {
+          "name": "客户画像",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/customer/profile",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "customer",
+                "profile"
+              ]
+            },
+            "description": "画像 + 偏好 + 统计 + 最近行为流水。"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "召回候选（不调模型）",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/customer/recall/candidates",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "customer",
+                "recall",
+                "candidates"
+              ]
+            },
+            "description": "纯规则判定：沉睡天数、偏好护航员是否在线。"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "生成召回消息",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/customer/recall",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "customer",
+                "recall"
+              ]
+            },
+            "description": "有 LLM 时润色文案，失败回落模板。\n\n**请求体**\n```json\n{\n  \"customer_id\": \"default_customer\"\n}\n```",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customer_id\": \"default_customer\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"200 响应\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"返回 JSON\", function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

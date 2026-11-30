@@ -1,0 +1,65 @@
+name: Deploy
+
+# 手动触发：把指定 tag 的镜像拉到服务器并重启
+# 需要先在仓库 Settings → Secrets and variables → Actions 里配好：
+#   DEPLOY_HOST   服务器地址
+#   DEPLOY_USER   SSH 用户名
+#   DEPLOY_SSH_KEY 私钥（对应服务器 authorized_keys）
+#   DEPLOY_PATH   服务器上 docker-compose.yml 所在目录
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要部署的镜像 tag（如 v1.0.0）"
+        required: true
+        default: latest
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  deploy:
+    name: SSH Deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检查 secrets 是否齐备
+        run: |
+          missing=""
+          [ -z "${{ secrets.DEPLOY_HOST }}" ]     && missing="$missing DEPLOY_HOST"
+          [ -z "${{ secrets.DEPLOY_USER }}" ]     && missing="$missing DEPLOY_USER"
+          [ -z "${{ secrets.DEPLOY_SSH_KEY }}" ]  && missing="$missing DEPLOY_SSH_KEY"
+          [ -z "${{ secrets.DEPLOY_PATH }}" ]     && missing="$missing DEPLOY_PATH"
+          if [ -n "$missing" ]; then
+            echo "缺少以下 secrets:$missing"
+            echo "在 Settings → Secrets and variables → Actions 里补齐后再试。"
+            exit 1
+          fi
+
+      - name: 写入 SSH 私钥
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -H "${{ secrets.DEPLOY_HOST }}" >> ~/.ssh/known_hosts
+
+      - name: 服务器上拉取并重启
+        env:
+          IMAGE_TAG: ${{ inputs.tag }}
+          IMAGE: ghcr.io/${{ github.repository }}
+        run: |
+          ssh "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" bash -s <<EOF
+          set -e
+          cd "${{ secrets.DEPLOY_PATH }}"
+          export IMAGE="${IMAGE}:${IMAGE_TAG}"
+          echo "部署镜像：\$IMAGE"
+          docker compose -f docker-compose.server.yml pull
+          docker compose -f docker-compose.server.yml up -d
+          docker compose -f docker-compose.server.yml ps
+          EOF
+
+      - name: 健康检查
+        run: |
+          sleep 10
+          ssh "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" \
+            "curl -fsS http://127.0.0.1:8000/healthz"

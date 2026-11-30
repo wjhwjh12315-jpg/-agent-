@@ -1,0 +1,39 @@
+# --- 版本控制与 CI ---
+.git
+.github
+.gitignore
+
+# --- 环境与密钥（绝不进镜像）---
+.env
+.env.*
+!.env.example
+
+# --- 本地虚拟环境 ---
+.venv
+venv
+env
+
+# --- 运行产物 ---
+data
+*.db
+*.sqlite
+*.sqlite3
+*.log
+logs
+__pycache__
+*.py[cod]
+.pytest_cache
+.ruff_cache
+.coverage
+htmlcov
+
+# --- 测试与文档（镜像里不需要）---
+tests
+docs
+*.md
+
+# --- IDE / OS ---
+.idea
+.vscode
+.DS_Store
+Thumbs.db

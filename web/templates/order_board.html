@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>订单看板 · 三角洲护航智能调度</title>
+<link rel="stylesheet" href="/static/styles.css">
+<style>
+    /* 仅补充 styles.css 未覆盖的页面级样式 */
+    .actions { white-space: nowrap; }
+    .actions .btn { margin-right: 6px; }
+</style>
+</head>
+<body>
+{% set rows = orders|default([], true) %}
+{% set stat = summary|default({}, true) %}
+{% set by_status = stat.get('by_status') or {} %}
+
+<div class="topbar">
+  <div class="brand">三角洲护航 · 智能调度 <small>Delta Escort AI Agent</small></div>
+  <nav class="nav-links">
+    <a href="/">约局台</a>
+    <a href="/escorts">护航员</a>
+    <a href="/schedule">档期</a>
+    <a href="/orders" class="active">订单</a>
+    <a href="/knowledge">知识库</a>
+    <a href="/customer">客户画像</a>
+  </nav>
+</div>
+
+<div class="container container-wide">
+  <div class="page-head">
+    <div>
+      <h1>订单看板</h1>
+      <div class="sub">定金、派单、开局、售后全流程在这里推进</div>
+    </div>
+  </div>
+
+  {% if error|default('') %}
+  <div class="error-box">加载失败：{{ error }}</div>
+  {% endif %}
+
+  <div class="grid grid-4" style="margin-bottom:16px">
+    <div class="card">
+      <div class="stat-label">订单总数</div>
+      <div class="stat">{{ stat.get('total', 0) }}</div>
+    </div>
+    <div class="card">
+      <div class="stat-label">GMV（未含已取消）</div>
+      <div class="stat">¥{{ '%.2f'|format(stat.get('gmv', 0) or 0) }}</div>
+    </div>
+    {% for label, count in by_status.items() %}
+    <div class="card">
+      <div class="stat-label">{{ label }}</div>
+      <div class="stat" style="font-size:22px">{{ count }}</div>
+    </div>
+    {% endfor %}
+  </div>
+
+  {% if rows %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>单号</th>
+          <th>客户</th>
+          <th>护航员</th>
+          <th>模式 / 套餐 / 地图</th>
+          <th>保底 / 端</th>
+          <th>开局时间</th>
+          <th>金额</th>
+          <th>定金</th>
+          <th>状态</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for o in rows %}
+        <tr>
+          <td class="mono">{{ o.order_no|default('—') }}</td>
+          <td>{{ o.customer_id|default('—') }}</td>
+          <td>
+            {% if o.escort_count|default(1) and (o.escort_count|default(1)) > 1 %}
+            <span class="badge badge-accent">双护</span>
+            {% else %}
+            <span class="badge badge-dim">单护</span>
+            {% endif %}
+            {{ o.escort_name|default('未派单', true) }}
+          </td>
+          <td>
+            {{ o.mode|default('—') }}
+            {% if o.package %} / {{ o.package }}{% endif %}
+            {% if o.map_name %} / {{ o.map_name }}{% endif %}
+          </td>
+          <td>
+            {% if o.package == '排位冲段' %}
+            {{ o.rounds|default(3) }} 局
+            {% else %}
+            {{ '%g'|format(o.target_w or 0) }}W
+            {% endif %}
+            <span class="badge badge-dim">{{ o.platform|default('手游') }}</span>
+          </td>
+          <td>{{ o.start_time.strftime('%m-%d %H:%M') if o.start_time else '—' }}</td>
+          <td class="mono">¥{{ '%.2f'|format(o.total_amount or 0) }}</td>
+          <td>
+            {% if o.deposit_status == 'paid' %}
+            <span class="badge badge-green">已付</span>
+            {% elif o.deposit_status == 'refunded' %}
+            <span class="badge badge-blue">已退</span>
+            {% else %}
+            <span class="badge badge-dim">未付</span>
+            {% endif %}
+          </td>
+          <td><span class="badge badge-dim" data-status="{{ o.status }}">{{ o.status }}</span></td>
+          <td class="actions">
+            {% if o.status == 'pending' %}
+            <button type="button" class="btn btn-sm" data-action="dispatch" data-id="{{ o.id }}">确认定金</button>
+            <button type="button" class="btn btn-sm btn-danger" data-action="cancel" data-id="{{ o.id }}">取消</button>
+            {% elif o.status == 'dispatched' %}
+            <button type="button" class="btn btn-sm" data-action="start" data-id="{{ o.id }}">开局</button>
+            <button type="button" class="btn btn-sm btn-danger" data-action="cancel" data-id="{{ o.id }}">取消</button>
+            <button type="button" class="btn btn-sm" data-action="aftersale" data-id="{{ o.id }}">售后</button>
+            {% elif o.status == 'ongoing' %}
+            <button type="button" class="btn btn-sm" data-action="complete" data-id="{{ o.id }}">完成</button>
+            <button type="button" class="btn btn-sm" data-action="aftersale" data-id="{{ o.id }}">售后</button>
+            {% elif o.status == 'completed' %}
+            <button type="button" class="btn btn-sm" data-action="aftersale" data-id="{{ o.id }}">售后</button>
+            {% else %}
+            <span class="hint">—</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="card"><div class="empty">暂无订单</div></div>
+  {% endif %}
+</div>
+
+<script>
+(function () {
+    'use strict';
+
+    const STATUS = {
+        pending: { label: '待确认', cls: 'badge badge-dim' },
+        dispatched: { label: '已派单', cls: 'badge badge-blue' },
+        ongoing: { label: '进行中', cls: 'badge badge-accent' },
+        completed: { label: '已完成', cls: 'badge badge-green' },
+        cancelled: { label: '已取消', cls: 'badge badge-dim' },
+        aftersale: { label: '售后中', cls: 'badge badge-red' }
+    };
+
+    document.querySelectorAll('[data-status]').forEach(function (el) {
+        var status = STATUS[el.getAttribute('data-status')];
+        if (status) {
+            el.textContent = status.label;
+            el.className = status.cls;
+        }
+    });
+
+    function detailOf(body, fallback) {
+        if (!body) { return fallback; }
+        if (typeof body.detail === 'string' && body.detail) { return body.detail; }
+        if (typeof body.error === 'string' && body.error) { return body.error; }
+        if (body.detail) { return JSON.stringify(body.detail); }
+        if (body.message) { return String(body.message); }
+        return fallback;
+    }
+
+    async function postAction(id, action) {
+        var options = {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' }
+        };
+        if (action === 'cancel') {
+            options.body = JSON.stringify({ reason: '客服取消' });
+        }
+        var res = await fetch('/api/orders/' + encodeURIComponent(id) + '/' + action, options);
+        if (!res.ok) {
+            var detail = '';
+            try {
+                var body = await res.json();
+                detail = detailOf(body, '');
+            } catch (ignore) {
+                detail = '';
+            }
+            throw new Error(detail || ('操作失败（HTTP ' + res.status + '）'));
+        }
+        return res.json();
+    }
+
+    document.querySelectorAll('[data-action]').forEach(function (btn) {
+        btn.addEventListener('click', async function () {
+            var id = btn.getAttribute('data-id');
+            var action = btn.getAttribute('data-action');
+            btn.disabled = true;
+            try {
+                await postAction(id, action);
+                location.reload();
+            } catch (err) {
+                btn.disabled = false;
+                alert(err.message);
+            }
+        });
+    });
+})();
+</script>
+</body>
+</html>

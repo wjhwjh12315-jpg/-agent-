@@ -1,0 +1,114 @@
+"""模型提供商工厂。
+
+支持 Azure OpenAI 与 OpenAI 兼容服务（Qwen / DeepSeek / Zhipu / OpenAI）。
+模型实例做进程内缓存：embedding 场景下重复新建 client 会反复重建连接池。
+"""
+
+from __future__ import annotations
+
+import os
+from functools import lru_cache
+
+from dotenv import load_dotenv
+from langchain_openai import (
+    AzureChatOpenAI,
+    AzureOpenAIEmbeddings,
+    ChatOpenAI,
+    OpenAIEmbeddings,
+)
+from pydantic import SecretStr
+
+load_dotenv()
+
+
+CHAT_PROVIDERS = {"openai", "qwen", "deepseek", "zhipu", "openai-compatible"}
+EMBEDDING_PROVIDERS = {"openai", "qwen", "zhipu", "openai-compatible"}
+
+
+def _env(name: str, default: str | None = None) -> str | None:
+    value = os.getenv(name)
+    return value if value not in (None, "") else default
+
+
+def get_model_provider() -> str:
+    """返回配置的 chat provider，缺省 azure。"""
+    return (_env("MODEL_PROVIDER", "azure") or "azure").strip().lower()
+
+
+@lru_cache(maxsize=8)
+def _build_chat_model(provider: str, temperature: float):
+    if provider == "azure":
+        return AzureChatOpenAI(
+            azure_deployment=_env("AZURE_OPENAI_DEPLOYMENT"),
+            api_version=_env("AZURE_OPENAI_VERSION"),
+            temperature=temperature,
+            azure_endpoint=_env("AZURE_OPENAI_ENDPOINT"),
+            api_key=SecretStr(_env("AZURE_OPENAI_API_KEY", "") or ""),
+        )
+    if provider in CHAT_PROVIDERS:
+        return ChatOpenAI(
+            model=_env("LLM_MODEL", "qwen-plus") or "qwen-plus",
+            api_key=SecretStr(_env("LLM_API_KEY", "") or ""),
+            base_url=_env("LLM_BASE_URL"),
+            temperature=temperature,
+        )
+    raise ValueError(
+        f"Unsupported MODEL_PROVIDER={provider!r}. "
+        "Use azure, qwen, deepseek, zhipu, openai, or openai-compatible."
+    )
+
+
+@lru_cache(maxsize=4)
+def _build_embedding_model(provider: str):
+    if provider == "azure":
+        return AzureOpenAIEmbeddings(
+            azure_deployment=_env("AZURE_OPENAI_DEPLOYMENT_EMBEDDING"),
+            api_key=SecretStr(_env("AZURE_OPENAI_API_KEY", "") or ""),
+            api_version=_env("AZURE_OPENAI_EMBEDDING_VERSION", "2023-05-15"),
+            azure_endpoint=_env("AZURE_OPENAI_ENDPOINT_EMBEDDING"),
+        )
+    if provider in EMBEDDING_PROVIDERS:
+        return OpenAIEmbeddings(
+            model=_env("EMBEDDING_MODEL", "text-embedding-v3") or "text-embedding-v3",
+            api_key=SecretStr(_env("EMBEDDING_API_KEY") or _env("LLM_API_KEY", "") or ""),
+            base_url=_env("EMBEDDING_BASE_URL") or _env("LLM_BASE_URL"),
+            # DashScope 等 OpenAI 兼容服务只接受原始文本，关闭 token-id 批处理
+            check_embedding_ctx_length=False,
+        )
+    raise ValueError(
+        f"Unsupported EMBEDDING_PROVIDER={provider!r}. "
+        "Use azure, qwen, zhipu, openai, or openai-compatible."
+    )
+
+
+def create_chat_model(temperature: float = 0):
+    """创建/复用 chat 模型。"""
+    return _build_chat_model(get_model_provider(), temperature)
+
+
+def create_embedding_model():
+    """创建/复用 embedding 模型。"""
+    provider = (_env("EMBEDDING_PROVIDER") or get_model_provider()).strip().lower()
+    return _build_embedding_model(provider)
+
+
+def clear_model_cache() -> None:
+    """清空模型缓存（测试与热切换配置时使用）。"""
+    _build_chat_model.cache_clear()
+    _build_embedding_model.cache_clear()
+
+
+def is_llm_configured() -> bool:
+    """是否配置了可用的 chat 模型凭据。"""
+    provider = get_model_provider()
+    if provider == "azure":
+        return bool(_env("AZURE_OPENAI_API_KEY") and _env("AZURE_OPENAI_ENDPOINT"))
+    return bool(_env("LLM_API_KEY"))
+
+
+def is_embedding_configured() -> bool:
+    """是否配置了可用的 embedding 凭据。"""
+    provider = (_env("EMBEDDING_PROVIDER") or get_model_provider()).strip().lower()
+    if provider == "azure":
+        return bool(_env("AZURE_OPENAI_API_KEY") and _env("AZURE_OPENAI_ENDPOINT_EMBEDDING"))
+    return bool(_env("EMBEDDING_API_KEY") or _env("LLM_API_KEY"))
