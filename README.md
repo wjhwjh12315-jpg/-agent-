@@ -7,6 +7,8 @@ FastAPI + LangChain + FAISS + SQLite + 多 Agent 协作，实现意图识别、R
 它的目标不是做一个预约表单，而是把护航工作室客服被几十个私聊同时轰炸时的高频判断交给机器：**听懂客户要什么 → 算清这一单多少钱 → 确认能不能排上 → 落单 → 记得住这个人下次喜欢什么**。
 
 > 设计取舍见 [docs/设计说明.md](docs/设计说明.md)，接口调试见 [docs/postman/README.md](docs/postman/README.md)。
+> 想把这个项目讲清楚（面试 / 答辩），看 [docs/项目详解与面试手册.md](docs/项目详解与面试手册.md)：
+> 架构拆解 + 68 道带答案的面试题 + 追问链 + 白板设计题 + 代码走读路线。
 
 ---
 
@@ -275,7 +277,7 @@ Delta Escort AI Agent/
 ├── web/                               # 路由 + 6 个页面 + 静态样式
 ├── scripts/                           # setup.ps1 / smoke_test.ps1 / 数据复位
 ├── tests/                             # 204 项离线测试
-├── docs/                              # 设计说明、Postman 集合
+├── docs/                              # 设计说明、面试手册、Postman 集合、MCP
 ├── .github/workflows/                 # CI / Release / Deploy
 ├── data/                              # SQLite（gitignore）
 ├── app.py                             # 应用入口
