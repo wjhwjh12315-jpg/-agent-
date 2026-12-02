@@ -48,6 +48,9 @@ htmlcov/
 .mypy_cache/
 .ruff_cache/
 
+# --- 本机 MCP 客户端配置（由 .mcp.json.example 生成） ---
+.mcp.json
+
 # --- IDE / OS ---
 .idea/
 .vscode/

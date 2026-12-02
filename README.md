@@ -67,6 +67,8 @@ FastAPI + LangChain + FAISS + SQLite + 多 Agent 协作，实现意图识别、R
 - **个性化提醒**：沉睡召回、偏好护航员上线提醒（LLM 润色，模型不可用时回落模板）。
 - **合规前置校验**：未成年人、上号风险告知、绝对化话术、大额转人工——写在 Service 里，不靠提示词。
 - **可降级启动**：没有 LLM / Embedding 也能起服务，检索退化为关键词匹配，对话给出明确提示。
+- **MCP 服务端**：把赛季进度、版本更新、维护计划、系统状态、报价试算暴露成标准 MCP 工具，
+  Claude Code / Cursor / Claude Desktop 可直接调用（见 [docs/mcp](docs/mcp/README.md)）。
 
 ---
 
@@ -265,10 +267,14 @@ Delta Escort AI Agent/
 │   ├── db_router.py                   # 单例路由器
 │   ├── base/                          # 会话管理、抽象接口
 │   └── repositories/                  # 4 个 Repository
-├── config/                            # 常量枚举、时区、库配置、模型工厂
+├── mcp_server/                        # MCP 服务端（stdlib 实现，零新增依赖）
+│   ├── protocol.py                    # JSON-RPC 2.0 / stdio 协议
+│   ├── tools.py                       # 8 个工具（赛季/版本/维护/状态/报价/档期）
+│   └── resources.py                   # 只读资源快照
+├── config/                            # 常量枚举、时区、库配置、模型工厂、赛季日历
 ├── web/                               # 路由 + 6 个页面 + 静态样式
 ├── scripts/                           # setup.ps1 / smoke_test.ps1 / 数据复位
-├── tests/                             # 173 项离线测试
+├── tests/                             # 204 项离线测试
 ├── docs/                              # 设计说明、Postman 集合
 ├── .github/workflows/                 # CI / Release / Deploy
 ├── data/                              # SQLite（gitignore）
@@ -374,7 +380,7 @@ powershell -ExecutionPolicy Bypass -File .\run.ps1
 > 36 个请求覆盖全部端点，说明见 [docs/postman/README.md](docs/postman/README.md)。
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest          # 173 项，全程离线
+.\.venv\Scripts\python.exe -m pytest          # 204 项，全程离线
 powershell -ExecutionPolicy Bypass -File .\scripts\smoke_test.ps1   # 起服务打真实接口
 ```
 
@@ -388,8 +394,43 @@ powershell -ExecutionPolicy Bypass -File .\scripts\smoke_test.ps1   # 起服务�
 | `test_task_classifier.py` | 四类分类、啰嗦输出、模型故障兜底 |
 | `test_knowledge_service.py` | 种子数据、关键词降级、增删改触发重建 |
 | `test_order_agent.py` | 端到端下单、缺信息追问、售后查询、排不上提示 |
+| `test_game_calendar.py` | 赛季区间与进度、维护窗口四种状态、版本信息、自定义日历文件 |
+| `test_mcp_protocol.py` | MCP 握手与版本协商、工具清单与调用、资源读取、错误码 |
 
 测试全部使用假模型，**不需要联网也不需要 API Key**。
+
+---
+
+## MCP 服务端
+
+把「赛季 / 版本 / 维护 / 系统状态 / 报价」做成标准 MCP 工具，外部 AI 客户端可直接调用。
+细节见 [docs/mcp/README.md](docs/mcp/README.md)。
+
+```powershell
+# 生成客户端配置（把 __PROJECT_DIR__ 换成实际路径）
+(Get-Content .mcp.json.example -Raw) -replace '__PROJECT_DIR__', (Get-Location).Path.Replace('\','/') | Set-Content .mcp.json -Encoding UTF8
+```
+
+| 工具 | 回答什么问题 |
+|---|---|
+| `get_season_status` | 赛季还剩几天、进度多少、下赛季何时开 |
+| `get_season_changes` | 这个赛季改了什么 |
+| `get_version_info` | 当前版本号与更新要点 |
+| `get_maintenance_schedule` | 是否在维护、未来几天的维护窗口 |
+| `get_system_status` | 能不能下单、缺什么、降级成什么样 |
+| `quote_escort_order` | 某套餐某保底多少钱 |
+| `check_escort_availability` | 某时段谁有空 |
+| `list_seasons` | 赛季清单 |
+
+数据在 `config/game_calendar.json`，**改数据不改代码**，客户端下次调用即生效。
+
+> 实现上没有用官方 `mcp` SDK：它要求 `starlette >= 0.49`，会把本项目的 FastAPI 搞挂。
+> MCP 的 stdio 传输只是「一行一个 JSON-RPC 消息」，用标准库实现反而零依赖、不易碎。
+
+```powershell
+python -m mcp_server --selftest    # 协议自检
+python scripts/mcp_smoke.py        # 端到端自检（真起子进程走 stdio）
+```
 
 ---
 
@@ -440,7 +481,7 @@ git commit -m "chore: 移除本地环境文件"
 
 | 工作流 | 触发 | 做什么 |
 |---|---|---|
-| `ci.yml` | push 到 main/develop、PR | **lint**（ruff 语法级）→ **test**（py3.11 + 3.12 双版本跑 173 项测试）→ **smoke**（真起服务打 `/healthz`、首页、护航员、报价）→ **docker build**（只构建不推送） |
+| `ci.yml` | push 到 main/develop、PR | **lint**（ruff 语法级）→ **test**（py3.11 + 3.12 双版本跑 204 项测试）→ **smoke**（真起服务打 `/healthz`、首页、护航员、报价）→ **docker build**（只构建不推送） |
 | `release.yml` | 打 `v*` tag、手动 | 构建镜像并推送到 **GHCR**，自动打 `v1.2.3` / `1.2` / `latest` 等标签 |
 | `deploy.yml` | 手动（workflow_dispatch） | SSH 到服务器 `pull` + `up -d`，再打一次 `/healthz` |
 

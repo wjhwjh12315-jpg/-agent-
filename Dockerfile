@@ -27,6 +27,7 @@ COPY api ./api
 COPY config ./config
 COPY db ./db
 COPY services ./services
+COPY mcp_server ./mcp_server
 COPY web ./web
 
 # 数据目录（SQLite 落盘），以非 root 运行
