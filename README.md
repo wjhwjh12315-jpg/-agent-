@@ -9,6 +9,7 @@ FastAPI + LangChain + FAISS + SQLite + 多 Agent 协作，实现意图识别、R
 > 设计取舍见 [docs/设计说明.md](docs/设计说明.md)，接口调试见 [docs/postman/README.md](docs/postman/README.md)。
 > 想把这个项目讲清楚（面试 / 答辩），看 [docs/项目详解与面试手册.md](docs/项目详解与面试手册.md)：
 > 架构拆解 + 68 道带答案的面试题 + 追问链 + 白板设计题 + 代码走读路线。
+> 要看具体某段代码为什么这么写，看 [docs/代码精读.md](docs/代码精读.md)：六组核心函数的行内注解。
 
 ---
 
@@ -277,7 +278,7 @@ Delta Escort AI Agent/
 ├── web/                               # 路由 + 6 个页面 + 静态样式
 ├── scripts/                           # setup.ps1 / smoke_test.ps1 / 数据复位
 ├── tests/                             # 204 项离线测试
-├── docs/                              # 设计说明、面试手册、Postman 集合、MCP
+├── docs/                              # 设计说明、面试手册、代码精读、Postman、MCP
 ├── .github/workflows/                 # CI / Release / Deploy
 ├── data/                              # SQLite（gitignore）
 ├── app.py                             # 应用入口
