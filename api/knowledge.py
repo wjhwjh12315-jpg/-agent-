@@ -31,6 +31,7 @@ async def list_documents(include_inactive: bool = Query(False)):
             "categories": service.get_all_categories(),
             "count_by_category": service.count_by_category(),
             "embedding_ready": service.embedding_ready,
+            "retrieval": service.retrieval_status(),
         },
     )
 

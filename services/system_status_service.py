@@ -37,6 +37,7 @@ class SystemStatusService:
                 "embedding_configured": is_embedding_configured(),
             },
             "database": self._database_stats(),
+            "retrieval": self._retrieval_status(),
             "maintenance": {
                 "active": maintenance["active"],
                 "next": maintenance["upcoming"][0] if maintenance["upcoming"] else None,
@@ -69,6 +70,16 @@ class SystemStatusService:
             for key in ("escorts", "knowledge_documents")
         )
         return stats
+
+    @staticmethod
+    def _retrieval_status() -> Dict[str, Any]:
+        """检索链路状态（稠密/稀疏/重排）。"""
+        try:
+            from .knowledge_service import get_knowledge_service
+
+            return get_knowledge_service().retrieval_status()
+        except Exception as exc:
+            return {"error": str(exc)}
 
     def _degraded_reasons(self) -> list:
         """缺什么会降级成什么样，直接说人话。"""

@@ -60,7 +60,7 @@ FastAPI + LangChain + FAISS + SQLite + 多 Agent 协作，实现意图识别、R
 
 - **智能任务分类**：判断客户是在**咨询套餐**、**约局下单**、**改约退款**，还是**无关闲聊**，路由到对应 Agent。
 - **多 Agent 协作**：调度台 / 咨询 / 约局 / 客户画像四个 Agent 分工，单个模块不膨胀。
-- **RAG 知识咨询**：FAISS 向量检索（**L2 归一化，内积即余弦**）+ 流式回答。知识库承载套餐规则、计价口径、保底与退款条款、地图攻略、风险告知。
+- **RAG 知识咨询（混合检索）**：稠密（FAISS，L2 归一化 → 内积即余弦）**＋** 稀疏（BM25）双路召回 → **RRF 融合** → **CrossEncoder 重排**（不可用则跳过） → 流式回答。每条结果带检索轨迹（两路各排第几、RRF 分、重排分），可解释也可排查。知识库承载套餐规则、计价口径、保底与退款条款、地图攻略、风险告知。
 - **智能约局匹配**：按 模式 / 地图 / 性别 硬过滤 → 档期与席位校验 → 口碑排序；支持单护 / 双护，双护要凑齐两位可用的人，凑不齐会直说而不是悄悄降级。
 - **可选择性别**：护航员分男女，客户可指定「要个女护航员」，指定性别不影响价格。
 - **可解释报价**：按**保底收益（W）**查价目表档位，再乘端（手游 / PC）与单双护系数；
@@ -261,7 +261,8 @@ Delta Escort AI Agent/
 │   ├── guard_service.py               # 合规校验 + 话术清洗
 │   ├── order_service.py               # 订单状态机 + 改约 + 售后
 │   ├── escort_service.py              # 护航员与档期（席位约束）
-│   ├── knowledge_service.py           # 知识库 + 向量索引 + 关键词降级
+│   ├── knowledge_service.py           # 知识库 + 三段式检索编排
+│   ├── retrieval/                     # 检索算法：分词 / BM25 / RRF / 重排
 │   ├── text_embedding.py              # 归一化 / 缓存 / 检索工具
 │   ├── customer_behavior_service.py   # 画像与偏好
 │   └── recommendation_service.py      # 召回规则 + 定时任务
@@ -277,7 +278,7 @@ Delta Escort AI Agent/
 ├── config/                            # 常量枚举、时区、库配置、模型工厂、赛季日历
 ├── web/                               # 路由 + 6 个页面 + 静态样式
 ├── scripts/                           # setup.ps1 / smoke_test.ps1 / 数据复位
-├── tests/                             # 204 项离线测试
+├── tests/                             # 230 项离线测试
 ├── docs/                              # 设计说明、面试手册、代码精读、Postman、MCP
 ├── .github/workflows/                 # CI / Release / Deploy
 ├── data/                              # SQLite（gitignore）
@@ -383,7 +384,7 @@ powershell -ExecutionPolicy Bypass -File .\run.ps1
 > 36 个请求覆盖全部端点，说明见 [docs/postman/README.md](docs/postman/README.md)。
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest          # 204 项，全程离线
+.\.venv\Scripts\python.exe -m pytest          # 230 项，全程离线
 powershell -ExecutionPolicy Bypass -File .\scripts\smoke_test.ps1   # 起服务打真实接口
 ```
 
@@ -395,10 +396,11 @@ powershell -ExecutionPolicy Bypass -File .\scripts\smoke_test.ps1   # 起服务�
 | `test_order_service.py` | 状态机、非法迁移、改约回滚、取消退款、售后补局 |
 | `test_input_parser.py` | 脏 JSON 修复、同义词归一、失败识别 |
 | `test_task_classifier.py` | 四类分类、啰嗦输出、模型故障兜底 |
-| `test_knowledge_service.py` | 种子数据、关键词降级、增删改触发重建 |
+| `test_knowledge_service.py` | 种子数据、稀疏检索、增删改触发重建 |
 | `test_order_agent.py` | 端到端下单、缺信息追问、售后查询、排不上提示 |
 | `test_game_calendar.py` | 赛季区间与进度、维护窗口四种状态、版本信息、自定义日历文件 |
 | `test_mcp_protocol.py` | MCP 握手与版本协商、工具清单与调用、资源读取、错误码 |
+| `test_retrieval.py` | 分词（不索引单字）、BM25（IDF / 长度归一 / 空结果）、RRF（权重 / 确定性）、重排降级、端到端三段式 |
 
 测试全部使用假模型，**不需要联网也不需要 API Key**。
 
@@ -484,7 +486,7 @@ git commit -m "chore: 移除本地环境文件"
 
 | 工作流 | 触发 | 做什么 |
 |---|---|---|
-| `ci.yml` | push 到 main/develop、PR | **lint**（ruff 语法级）→ **test**（py3.11 + 3.12 双版本跑 204 项测试）→ **smoke**（真起服务打 `/healthz`、首页、护航员、报价）→ **docker build**（只构建不推送） |
+| `ci.yml` | push 到 main/develop、PR | **lint**（ruff 语法级）→ **test**（py3.11 + 3.12 双版本跑 230 项测试）→ **smoke**（真起服务打 `/healthz`、首页、护航员、报价）→ **docker build**（只构建不推送） |
 | `release.yml` | 打 `v*` tag、手动 | 构建镜像并推送到 **GHCR**，自动打 `v1.2.3` / `1.2` / `latest` 等标签 |
 | `deploy.yml` | 手动（workflow_dispatch） | SSH 到服务器 `pull` + `up -d`，再打一次 `/healthz` |
 

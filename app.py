@@ -113,6 +113,8 @@ def create_app() -> FastAPI:
             "embedding_configured": is_embedding_configured(),
             "knowledge_documents": knowledge.count(),
             "embedding_index_ready": knowledge.embedding_ready,
+            # 检索链路：稠密 / 稀疏 / 重排 各自是否就绪
+            "retrieval": knowledge.retrieval_status(),
         }
 
     return app

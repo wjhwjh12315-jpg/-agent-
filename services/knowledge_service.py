@@ -15,6 +15,8 @@ from typing import Any, Dict, List, Optional
 from config.model_provider import is_embedding_configured
 from db.db_router import DatabaseRouter, resolve_db
 
+from .retrieval import BM25Index, build_reranker, rrf_fuse
+from .retrieval.config import get_retrieval_config
 from .text_embedding import (
     EmbeddingUnavailable,
     build_index,
@@ -39,6 +41,11 @@ class KnowledgeService:
         self.initialized = False
         self.embedding_ready = False
         self._index_dirty = True
+
+        # 混合检索的两个附加结构（与向量索引同生命周期）
+        self._bm25: Optional[BM25Index] = None
+        self._doc_cache: Dict[str, Dict[str, Any]] = {}
+        self._reranker = None
 
     # ------------------------------------------------------------------
     # 初始化
@@ -181,6 +188,13 @@ class KnowledgeService:
         self.document_ids = ids
         self.embedding_ready = self.index is not None
         self._index_dirty = False
+
+        # 稀疏索引覆盖**全部**知识（不只做过 embedding 的那些），
+        # 所以没有 Embedding 凭据时，检索仍能靠 BM25 正常工作。
+        self._doc_cache = {str(doc["id"]): doc for doc in documents}
+        self._bm25 = BM25Index(
+            [(str(doc["id"]), self._index_text(doc)) for doc in documents]
+        )
         if self.index is not None:
             logger.info("向量索引就绪，共 %s 条（已归一化，内积=余弦）", len(ids))
         else:
@@ -193,65 +207,147 @@ class KnowledgeService:
     # ------------------------------------------------------------------
     # 检索
     # ------------------------------------------------------------------
+    # ------------------------------------------------------------------
+    # 检索：稠密 + 稀疏 → RRF → 重排
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _index_text(doc: Dict[str, Any]) -> str:
+        """进稀疏索引的文本：正文 + 关键词。
+
+        关键词是人工标注的"客户会怎么说"，把它们拼进索引文本能显著提升口语命中率
+        （正文写"保底收益"，客户说"多少钱一单"，靠 keywords 里的"多少钱"命中）。
+        """
+        keywords = doc.get("keywords") or []
+        return " ".join([doc.get("content") or "", " ".join(str(k) for k in keywords)])
+
+    def _dense_ranked(self, query: str, limit: int, category: Optional[str]):
+        """稠密召回：FAISS 归一化内积（= 余弦）。不可用时返回空，由稀疏兜底。"""
+        if self.index is None or not self.embedding_ready:
+            return []
+        try:
+            pairs = search_index(self.index, embed_input(query), limit)
+        except EmbeddingUnavailable as exc:
+            logger.warning("稠密检索不可用，本次仅用稀疏检索：%s", exc)
+            return []
+
+        ranked = []
+        for score, idx in pairs:
+            if idx >= len(self.document_ids):
+                continue
+            doc_id = str(self.document_ids[idx])
+            doc = self._doc_cache.get(doc_id)
+            if not doc or not doc.get("is_active"):
+                continue
+            if category and doc.get("category") != category:
+                continue
+            ranked.append((doc_id, float(score)))
+        return ranked
+
+    def _sparse_ranked(self, query: str, limit: int, category: Optional[str]):
+        """稀疏召回：BM25。始终可用，是"没有 Embedding 也能用"的兜底。"""
+        if self._bm25 is None:
+            return []
+        ranked = []
+        for doc_id, score in self._bm25.search(query, limit):
+            doc = self._doc_cache.get(doc_id)
+            if not doc or not doc.get("is_active"):
+                continue
+            if category and doc.get("category") != category:
+                continue
+            ranked.append((doc_id, float(score)))
+        return ranked
+
+    def _get_reranker(self, config):
+        """重排器懒加载：进程内只构建一次（模型加载很贵）。"""
+        if self._reranker is None:
+            self._reranker = build_reranker(config.rerank_mode, config.rerank_model)
+            logger.info("检索重排器：%s", self._reranker.describe())
+        return self._reranker
+
     async def search(
         self, query: str, top_k: int = 3, category: Optional[str] = None
     ) -> List[Dict[str, Any]]:
-        """向量检索；不可用时降级为关键词检索。"""
+        """混合检索：稠密 + 稀疏 → RRF 融合 → 重排 → 取 top_k。
+
+        每一路都可以缺席：
+        * 没有 Embedding 凭据 → 稠密为空，只用 BM25
+        * 重排模型不可用 → 退化为词法重排，再不行就保留 RRF 顺序
+        所以这个函数在任何配置下都返回结果或空列表，不会抛异常。
+        """
         if not self.initialized:
             await self.initialize()
-
         await self._ensure_index()
 
-        results: List[Dict[str, Any]] = []
-        if self.index is not None and self.embedding_ready:
-            try:
-                scores = search_index(self.index, embed_input(query), max(top_k * 3, top_k))
-                for score, idx in scores:
-                    if idx >= len(self.document_ids):
-                        continue
-                    doc = self.repo.get_document(self.document_ids[idx])
-                    if not doc or not doc.get("is_active"):
-                        continue
-                    if category and doc["category"] != category:
-                        continue
-                    doc["score"] = round(score, 4)
-                    doc["rank"] = len(results) + 1
-                    doc["match"] = "vector"
-                    results.append(doc)
-                    if len(results) >= top_k:
-                        break
-            except EmbeddingUnavailable as exc:
-                logger.warning("向量检索失败，降级关键词：%s", exc)
+        query = (query or "").strip()
+        if not query:
+            return []
 
-        if not results:
-            results = self._keyword_search(query, top_k, category)
+        config = get_retrieval_config()
+        limit = max(1, int(top_k or config.final_top_k))
+
+        dense = self._dense_ranked(query, config.dense_top_k, category)
+        sparse = self._sparse_ranked(query, config.sparse_top_k, category)
+        if not dense and not sparse:
+            return []
+
+        channels = {}
+        if dense:
+            channels["dense"] = [doc_id for doc_id, _ in dense]
+        if sparse:
+            channels["sparse"] = [doc_id for doc_id, _ in sparse]
+
+        fused = rrf_fuse(
+            channels,
+            k=config.rrf_k,
+            weights=config.channel_weights(),
+            top_n=max(config.fuse_top_k, limit),
+        )
+
+        # 重排只在融合后的候选集上做——这是 rerank 的正确用法：
+        # 先用便宜的方法把 20 条缩到 12 条，再用贵的模型精算。
+        candidates = [
+            (hit.doc_id, self._index_text(self._doc_cache[hit.doc_id]))
+            for hit in fused
+            if hit.doc_id in self._doc_cache
+        ]
+        reranker = self._get_reranker(config)
+        reranked = reranker.rerank(query, candidates, top_n=len(candidates))
+
+        fused_map = {hit.doc_id: hit for hit in fused}
+        results: List[Dict[str, Any]] = []
+        for rank, (doc_id, rerank_score) in enumerate(reranked[:limit], start=1):
+            doc = dict(self._doc_cache[doc_id])
+            hit = fused_map[doc_id]
+            channels_hit = hit.channels
+            tag = channels_hit[0] if len(channels_hit) == 1 else "hybrid"
+            if reranker.name != "none":
+                tag = f"{tag}+rerank"
+
+            doc["score"] = round(float(rerank_score), 4) if reranker.name != "none" else round(hit.score, 6)
+            doc["rank"] = rank
+            doc["match"] = tag
+            doc["retrieval"] = {
+                "channels": channels_hit,
+                "dense_rank": hit.ranks.get("dense"),
+                "sparse_rank": hit.ranks.get("sparse"),
+                "rrf": round(hit.score, 6),
+                "reranker": reranker.name,
+                "rerank_score": round(float(rerank_score), 4) if reranker.name != "none" else None,
+            }
+            results.append(doc)
 
         return results
 
-    def _keyword_search(
-        self, query: str, top_k: int, category: Optional[str] = None
-    ) -> List[Dict[str, Any]]:
-        """降级检索：按关键词/字面重叠度排序。"""
-        docs = self.repo.get_all_documents()
-        scored = []
-        query_lower = (query or "").lower()
-        for doc in docs:
-            if category and doc["category"] != category:
-                continue
-            hits = sum(1 for kw in (doc.get("keywords") or []) if kw and kw in query_lower)
-            if hits == 0 and query_lower and query_lower in doc["content"].lower():
-                hits = 1
-            if hits:
-                scored.append((hits, doc))
-        scored.sort(key=lambda item: item[0], reverse=True)
-        out = []
-        for i, (hits, doc) in enumerate(scored[:top_k], start=1):
-            doc = dict(doc)
-            doc["score"] = round(min(0.99, 0.4 + hits * 0.1), 4)
-            doc["rank"] = i
-            doc["match"] = "keyword"
-            out.append(doc)
-        return out
+    def retrieval_status(self) -> Dict[str, Any]:
+        """给 /healthz 和运维看的检索链路状态。"""
+        config = get_retrieval_config()
+        return {
+            "dense_ready": bool(self.index is not None and self.embedding_ready),
+            "sparse_ready": self._bm25 is not None,
+            "sparse_documents": len(self._bm25) if self._bm25 is not None else 0,
+            "reranker": self._reranker.describe() if self._reranker is not None else config.rerank_mode,
+            "config": config.describe(),
+        }
 
     # ------------------------------------------------------------------
     # 增删改

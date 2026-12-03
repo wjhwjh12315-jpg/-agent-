@@ -129,6 +129,7 @@ def get_system_status() -> tuple:
     db = payload["database"]
     hours = payload["business_hours"]
 
+    retrieval = payload.get("retrieval") or {}
     lines = [
         f"系统版本 {payload['app_version']}，当前时间 {payload['now']}。",
         f"接单时段：{'营业中' if hours['open'] else '已打烊'}（{hours['range']}）。",
@@ -137,6 +138,14 @@ def get_system_status() -> tuple:
         f"模型：{'已配置' if deps['llm_configured'] else '未配置'}；"
         f"Embedding：{'已配置' if deps['embedding_configured'] else '未配置'}。",
     ]
+
+    if retrieval:
+        channel = []
+        if retrieval.get("dense_ready"):
+            channel.append("稠密")
+        if retrieval.get("sparse_ready"):
+            channel.append(f"稀疏({retrieval.get('sparse_documents')} 条)")
+        lines.append(f"检索：{' + '.join(channel) or '未就绪'}，重排 {retrieval.get('reranker')}。")
 
     if payload.get("degraded"):
         lines.append("降级情况：")

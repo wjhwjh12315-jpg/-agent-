@@ -1,6 +1,7 @@
-"""知识库测试：种子数据、关键词降级、增删改触发索引重建。
+"""知识库测试：种子数据、混合检索、增删改触发索引重建。
 
-这些测试强制关闭 embedding（monkeypatch），保证离线、确定性。
+这些测试强制关闭 embedding（monkeypatch），所以走的是「只有稀疏检索」的分支——
+这正好也是线上没有 Embedding 凭据时的真实路径。
 """
 
 import pytest
@@ -25,12 +26,16 @@ async def test_seed_defaults(service):
 
 
 @pytest.mark.asyncio
-async def test_keyword_fallback_search(service):
+async def test_sparse_only_search(service):
+    """没有向量时，BM25 单独也能命中。"""
     await service.initialize()
     results = await service.search("保底撤离多少钱一局")
     assert results
-    assert all(r["match"] == "keyword" for r in results)
+    assert all("sparse" in r["match"] for r in results)
     assert any(r["category"] == "套餐与价格" for r in results)
+    # 检索轨迹要能说清「每一路排第几」
+    assert results[0]["retrieval"]["sparse_rank"] is not None
+    assert results[0]["retrieval"]["dense_rank"] is None
 
 
 @pytest.mark.asyncio
