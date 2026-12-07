@@ -1,0 +1,222 @@
+"""ReAct 循环：想一步 → 调一个工具 → 看结果 → 再想。
+
+安全边界（对应简历里的"权限与安全"）
+----------------------------------
+1. **工具白名单**：`registry` 之外的名字一律拒绝，模型编不出来。
+2. **风险分级**：`read` / `write` 可执行（write 工具内部自带确认流程），
+   `high` 直接拒绝，要求人工或二次授权。
+3. **步数上限**：防止模型在工具之间来回打转，超限用最后一个结果兜底。
+4. **轨迹留痕**：每一步的 thought / action / 参数 / Observation 摘要都记进
+   `StepTrace`，供审计日志与"Agent 轨迹评测"使用。
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from dataclasses import asdict, dataclass, field
+from typing import Any, AsyncGenerator, Dict, List, Optional
+
+from langchain_core.messages import HumanMessage, SystemMessage
+
+from config.constants import REACT_MAX_STEPS, REACT_OBSERVATION_MAX_CHARS
+
+from .parser import parse_step
+from .prompts import build_system_prompt, build_user_prompt
+from .tools import ToolSpec, build_default_registry, find_tool, strip_internal, tool_catalog_text
+
+logger = logging.getLogger(__name__)
+
+# 风险等级为 high 的工具在 ReAct 下不允许直接执行
+_BLOCKED_RISK = {"high"}
+
+_NO_RESULT = "这个问题我需要人工确认一下，稍等我让客服同学联系你。"
+
+
+@dataclass
+class StepTrace:
+    """一步的完整轨迹，用于审计与评测。"""
+
+    step: int
+    thought: str = ""
+    action: Optional[str] = None
+    action_input: Dict[str, Any] = field(default_factory=dict)
+    risk: str = ""
+    observation: str = ""
+    ok: bool = True
+    elapsed_ms: int = 0
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class PlanResult:
+    """一次规划的最终结果。"""
+
+    answer: str
+    trace: List[StepTrace] = field(default_factory=list)
+    outputs: List[str] = field(default_factory=list)
+    steps: int = 0
+    stopped: str = "final"   # final / max_steps / no_tool / empty
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "answer": self.answer,
+            "steps": self.steps,
+            "stopped": self.stopped,
+            "trace": [step.to_dict() for step in self.trace],
+        }
+
+
+class ReActRouter:
+    """基于 ReAct 的主管 Agent。"""
+
+    def __init__(
+        self,
+        llm=None,
+        registry: Optional[Dict[str, ToolSpec]] = None,
+        max_steps: int = REACT_MAX_STEPS,
+        db=None,
+    ):
+        if llm is None:
+            from config.model_provider import create_chat_model
+
+            llm = create_chat_model(temperature=0)
+        self.llm = llm
+        self.registry = registry if registry is not None else build_default_registry(db=db)
+        self.max_steps = max(1, int(max_steps))
+        self.catalog = tool_catalog_text(self.registry)
+
+    # ------------------------------------------------------------------
+    async def plan(self, user_input: str) -> PlanResult:
+        """跑完整循环，返回答案 + 轨迹（不流式，便于测试与审计）。"""
+        user_input = (user_input or "").strip()
+        if not user_input:
+            return PlanResult(answer="", stopped="empty")
+
+        system = build_system_prompt(self.catalog, self.max_steps)
+        scratchpad: List[str] = []
+        outputs: List[str] = []
+        trace: List[StepTrace] = []
+        last_final: Optional[str] = None
+
+        for step in range(1, self.max_steps + 1):
+            messages = [
+                SystemMessage(content=system),
+                HumanMessage(content=build_user_prompt(user_input, scratchpad)),
+            ]
+            started = time.monotonic()
+            try:
+                response = await self.llm.ainvoke(messages)
+            except Exception as exc:  # 模型不可用 → 有话说，不中断服务
+                logger.error("ReAct 规划调用模型失败：%s", exc)
+                answer = outputs[-1] if outputs else _NO_RESULT
+                return PlanResult(answer=answer, trace=trace, outputs=outputs,
+                                  steps=step - 1, stopped="model_error")
+
+            parsed = parse_step(getattr(response, "content", "") or "")
+            elapsed = int((time.monotonic() - started) * 1000)
+
+            # 1. 模型决定收尾
+            if parsed.is_final:
+                last_final = parsed.final or ""
+                trace.append(
+                    StepTrace(step=step, thought=parsed.thought, action=None,
+                              observation="（收尾）", elapsed_ms=elapsed)
+                )
+                break
+
+            # 2. 白名单校验
+            spec = find_tool(self.registry, parsed.action)
+            if spec is None:
+                observation = (
+                    f"没有名为「{parsed.action}」的工具。"
+                    f"可用的工具有：{', '.join(sorted(self.registry))}"
+                )
+                scratchpad.append(
+                    f"Thought: {parsed.thought}\nAction: {parsed.action}\nObservation: {observation}"
+                )
+                trace.append(
+                    StepTrace(step=step, thought=parsed.thought, action=parsed.action,
+                              action_input=parsed.action_input, risk="unknown",
+                              observation=observation, ok=False, elapsed_ms=elapsed)
+                )
+                logger.warning("ReAct 拒绝未知工具：%s", parsed.action)
+                continue
+
+            # 3. 风险拦截
+            if spec.risk in _BLOCKED_RISK:
+                observation = (
+                    f"工具「{spec.name}」属于高风险操作，需要人工二次授权，本轮不执行。"
+                )
+                scratchpad.append(
+                    f"Thought: {parsed.thought}\nAction: {spec.name}\nObservation: {observation}"
+                )
+                trace.append(
+                    StepTrace(step=step, thought=parsed.thought, action=spec.name,
+                              action_input=parsed.action_input, risk=spec.risk,
+                              observation=observation, ok=False, elapsed_ms=elapsed)
+                )
+                logger.warning("ReAct 拦截高风险工具：%s", spec.name)
+                continue
+
+            # 4. 执行工具
+            exec_started = time.monotonic()
+            try:
+                result = await spec.handler(parsed.action_input)
+            except Exception as exc:
+                logger.error("ReAct 工具 %s 执行失败：%s", spec.name, exc)
+                result = None
+                observation = f"工具执行出错：{exc}"
+                ok = False
+            else:
+                ok = result.ok
+                observation = strip_internal(result.text) if result else ""
+            exec_elapsed = int((time.monotonic() - exec_started) * 1000)
+            elapsed += exec_elapsed
+
+            if result is not None and result.text:
+                outputs.append(result.text)
+            digest = (observation or "")[:REACT_OBSERVATION_MAX_CHARS]
+
+            scratchpad.append(
+                f"Thought: {parsed.thought}\nAction: {spec.name}\n"
+                f"Action Input: {json.dumps(parsed.action_input, ensure_ascii=False)}\n"
+                f"Observation: {digest}"
+            )
+            trace.append(
+                StepTrace(step=step, thought=parsed.thought, action=spec.name,
+                          action_input=parsed.action_input, risk=spec.risk,
+                          observation=digest, ok=ok, elapsed_ms=elapsed)
+            )
+            logger.info(
+                "ReAct step=%s action=%s risk=%s ok=%s %sms",
+                step, spec.name, spec.risk, ok, exec_elapsed,
+            )
+
+        else:
+            # 走完 max_steps 仍没收尾
+            answer = outputs[-1] if outputs else _NO_RESULT
+            return PlanResult(answer=answer, trace=trace, outputs=outputs,
+                              steps=self.max_steps, stopped="max_steps")
+
+        # 正常收尾：优先用工具产出（它带 [REPLY] 标记），否则用 Final Answer
+        answer = outputs[-1] if outputs else (last_final or _NO_RESULT)
+        return PlanResult(answer=answer, trace=trace, outputs=outputs,
+                          steps=len(trace), stopped="final")
+
+    # ------------------------------------------------------------------
+    async def stream(self, user_input: str) -> AsyncGenerator[str, None]:
+        """流式入口：把每一步的工具产出逐段吐给前端。
+
+        说明：工具内部是流式的，但 ReAct 需要拿到**完整 Observation** 才能决策，
+        所以这里先跑完 plan 再回放。真正的逐字流式留给单 Agent 路径。
+        """
+        result = await self.plan(user_input)
+        if result.outputs:
+            for text in result.outputs:
+                yield text
+        elif result.answer:
+            yield f"[REPLY][调度台]{result.answer}"

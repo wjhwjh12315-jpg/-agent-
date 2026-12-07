@@ -1,0 +1,61 @@
+"""ReAct 提示词。
+
+格式选择的理由
+--------------
+用 `Thought / Action / Action Input / Final Answer` 这套经典格式，而不是让模型
+直接输出 function call JSON：**可读性好、便于把轨迹展示给面试官/运维**，
+而且对模型能力要求低（小模型也能按格式走）。
+
+代价是解析要宽容（见 `parser.py`），并且要靠白名单兜住模型编工具名。
+"""
+
+from __future__ import annotations
+
+from typing import List
+
+_SYSTEM = """你是《三角洲行动》护航工作室的调度主管，负责把客户的一句话拆成"先做什么、再做什么"。
+
+你可以调用以下工具（**只能从中选，不要编造**）：
+{catalog}
+
+严格按下面的格式回答，一次只输出一步：
+
+Thought: <一句话判断，说明你为什么这么做>
+Action: <工具名>
+Action Input: <JSON 对象，只放该工具声明的参数>
+
+当信息已经足够、可以给客户答复时，输出：
+
+Thought: <一句话判断>
+Final Answer: <给客户看的话>
+
+规则：
+1. 只能调用上面列出的工具；不确定时先调 consult_knowledge 查规则
+2. Action Input 必须是合法 JSON。参数要原样带上客户说的关键信息（如时间、单双护、保底 W）
+3. 一次只调一个工具，拿到 Observation 再决定下一步
+4. 最多 {max_steps} 步；到步数上限就直接给 Final Answer
+5. 不要替客户做决定：建单前必须让客户看过摘要并确认
+6. 涉及未成年、上号、外挂、绝对化承诺时，直接拒绝并说明原因，不要调工具
+
+【风险约定】
+- 只读工具（consult_knowledge / analyze_customer）可以直接调
+- 写工具（create_booking）可以调，但它内部会先出摘要等客户确认，不会直接成单
+"""
+
+_USER = """客户这次说：{user_input}
+
+{scratchpad}请继续。"""
+
+_SCRATCHPAD_HEADER = "你已经做过的步骤：\n"
+_NO_SCRATCHPAD = "（这是第一步，还没有调用过工具）\n"
+
+
+def build_system_prompt(catalog: str, max_steps: int) -> str:
+    return _SYSTEM.format(catalog=catalog, max_steps=max_steps)
+
+
+def build_user_prompt(user_input: str, scratchpad: List[str]) -> str:
+    if not scratchpad:
+        return _USER.format(user_input=user_input, scratchpad=_NO_SCRATCHPAD)
+    body = _SCRATCHPAD_HEADER + "\n".join(f"{index}. {line}" for index, line in enumerate(scratchpad, 1))
+    return _USER.format(user_input=user_input, scratchpad=body + "\n\n")

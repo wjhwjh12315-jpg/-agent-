@@ -161,6 +161,14 @@ class BehaviorAction(str, Enum):
 # 接口 200、content 为空。所以这里按"思维链 + 正文"的总量给足余量。
 CONSULT_MAX_TOKENS = 1200
 
+# ReAct 调度台：最多想几步就收手。
+# 4 步覆盖"查画像 → 查规则 → 推进约局 → 收尾"这种典型组合；
+# 再多基本可以判定模型在打转，继续调只会烧钱。
+REACT_MAX_STEPS = 4
+
+# 回填给模型的 Observation 截断长度（完整内容仍会展示给客户，只是提示词里截短）
+REACT_OBSERVATION_MAX_CHARS = 800
+
 # 营业时段（小时，左闭右开）——护航工作室夜间是高峰
 BUSINESS_HOURS = (12, 26)  # 12:00 至次日 02:00
 
