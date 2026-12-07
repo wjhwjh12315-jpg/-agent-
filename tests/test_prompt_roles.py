@@ -136,6 +136,8 @@ class StubChat:
 @pytest.fixture()
 def stub_provider(monkeypatch):
     monkeypatch.setattr(model_provider, "get_model_provider", lambda: "qwen")
+    # 必须假装"已配置"：否则走的是未配置降级分支（占位模型），不会构造 ChatOpenAI
+    monkeypatch.setattr(model_provider, "is_llm_configured", lambda: True)
     monkeypatch.setattr(model_provider, "ChatOpenAI", StubChat)
     model_provider.clear_model_cache()
     yield
@@ -238,3 +240,18 @@ async def test_normal_answer_does_not_trigger_fallback():
 
     assert "68 元" in answer
     assert fallback.calls == 0
+
+# ---------------------------------------------------------------------------
+# 5. 未配置凭据时的降级（不能抛 SDK 错误）
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_unconfigured_model_returns_friendly_text(monkeypatch):
+    """没有 Key 时构造 Agent 不能崩：返回占位模型，调用时给出可读提示。"""
+    monkeypatch.setattr(model_provider, "is_llm_configured", lambda: False)
+    model_provider.clear_model_cache()
+
+    model = model_provider.create_chat_model(temperature=0)
+    assert model._llm_type == "unconfigured"
+
+    response = await model.ainvoke([HumanMessage(content="你好")])
+    assert "未配置大模型" in response.content

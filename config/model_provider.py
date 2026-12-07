@@ -22,8 +22,38 @@ from pydantic import SecretStr
 load_dotenv()
 
 
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+
 CHAT_PROVIDERS = {"openai", "qwen", "deepseek", "zhipu", "openai-compatible"}
 EMBEDDING_PROVIDERS = {"openai", "qwen", "zhipu", "openai-compatible"}
+
+
+
+class UnconfiguredChatModel(BaseChatModel):
+    """未配置凭据时的占位模型。
+
+    为什么需要它：Agent 的构造函数会 create_chat_model()，
+    没有 Key 时直接抛 Azure/OpenAI 凭据错误 → /api/chat/ask 500，
+    与"没有模型也能起服务"的降级承诺冲突。
+
+    这个占位模型让构造永远成功，真正调用时返回一句明确提示。
+    """
+
+    temperature: float = 0.0
+
+    @property
+    def _llm_type(self) -> str:
+        return "unconfigured"
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        text = (
+            "[REPLY][调度台]当前服务未配置大模型（.env 中的 LLM_API_KEY），"
+            "我暂时无法进行对话。套餐和订单数据已经就绪，"
+            "可以先在「护航员 / 档期 / 订单 / 知识库」页面查看。"
+        )
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(content=text))])
 
 
 def _env(name: str, default: str | None = None) -> str | None:
@@ -99,6 +129,10 @@ def create_chat_model(temperature: float = 0, max_tokens: Optional[int] = None):
     所以面向客户的回答要设这个值——既控成本，也避免模型啰嗦一大段
     （流式输出时尤其明显：客户会看着它一行行往外冒）。
     """
+    if not is_llm_configured():
+        # 没配凭据就别去构造 SDK 客户端：直接给一个"会说话"的占位模型，
+        # 保证 Agent 能构造、接口能返回可读提示，而不是 500。
+        return UnconfiguredChatModel(temperature=temperature)
     return _build_chat_model(get_model_provider(), temperature, max_tokens)
 
 
