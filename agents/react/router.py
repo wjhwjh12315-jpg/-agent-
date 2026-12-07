@@ -22,6 +22,7 @@ from typing import Any, AsyncGenerator, Dict, List, Optional
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from config.constants import REACT_MAX_STEPS, REACT_OBSERVATION_MAX_CHARS
+from services.telemetry import record_exception, span
 
 from .parser import parse_step
 from .prompts import build_system_prompt, build_user_prompt
@@ -118,7 +119,8 @@ class ReActRouter:
             ]
             started = time.monotonic()
             try:
-                response = await self.llm.ainvoke(messages)
+                with span("react.plan", step=step, trace_id=trace_id):
+                    response = await self.llm.ainvoke(messages)
             except Exception as exc:  # 模型不可用 → 有话说，不中断服务
                 logger.error("ReAct 规划调用模型失败：%s", exc)
                 answer = outputs[-1] if outputs else _NO_RESULT
@@ -183,7 +185,8 @@ class ReActRouter:
             # 4. 执行工具
             exec_started = time.monotonic()
             try:
-                result = await spec.handler(parsed.action_input)
+                with span("react.tool", tool=spec.name, risk=spec.risk, trace_id=trace_id):
+                    result = await spec.handler(parsed.action_input)
             except Exception as exc:
                 logger.error("ReAct 工具 %s 执行失败：%s", spec.name, exc)
                 result = None

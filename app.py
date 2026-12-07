@@ -21,6 +21,7 @@ from config.settings import settings
 from services.escort_service import EscortService
 from services.knowledge_service import get_knowledge_service
 from services.recommendation_service import RecommendationService
+from services.telemetry import setup_telemetry
 from web import router as web_router
 
 logging.basicConfig(
@@ -71,6 +72,9 @@ async def initialize_system() -> dict:
 
 
 def create_app() -> FastAPI:
+    # 可观测性：未设置 OTEL_ENABLED 时是空操作
+    setup_telemetry()
+
     app = FastAPI(
         title="Delta Escort AI Agent",
         description=(
