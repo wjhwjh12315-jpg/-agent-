@@ -25,6 +25,7 @@ MIN_SESSIONS = 5            # 累计 5 次会话才值得沉淀
 INTERVAL_HOURS = 24         # 两次沉淀至少间隔 24 小时
 LOCK_TTL_MINUTES = 10       # running 状态超过这个时间视为死锁
 MAX_BEHAVIORS = 500         # 单次回放上限，避免一次扫太多
+SIMILARITY_THRESHOLD = 0.9  # 语义去重阈值（余弦 ≥ 0.9 视为同一偏好）
 
 STATUS_RUNNING = "running"
 STATUS_SUCCEEDED = "succeeded"
@@ -152,10 +153,34 @@ class DreamService:
         return result
 
     def _is_duplicate(self, customer_id: str, pref_type: str, value: str) -> bool:
+        """同类型下：完全相同 或 语义相似（余弦 ≥ 0.9）都算重复。
+
+        「长弓溪谷」和「长弓溪谷地图」这种表述差异，靠字符串永远判不出来，
+        所以有 Embedding 时再做一层语义判重；没有就退回精确匹配。
+        """
         for row in self.customers.get_preferences(customer_id):
-            if row["preference_type"] == pref_type and row["preference_value"] == value:
+            if row["preference_type"] != pref_type:
+                continue
+            if row["preference_value"] == value:
+                return True
+            if self._is_semantically_same(row["preference_value"], value):
                 return True
         return False
+
+    @staticmethod
+    def _is_semantically_same(left: str, right: str) -> bool:
+        try:
+            import numpy as np
+
+            from services.text_embedding import embed_input, normalize
+
+            a = np.asarray(embed_input(left), dtype="float32").reshape(1, -1)
+            b = np.asarray(embed_input(right), dtype="float32").reshape(1, -1)
+            if a.shape != b.shape:
+                return False
+            return float((normalize(a) @ normalize(b).T)[0][0]) >= SIMILARITY_THRESHOLD
+        except Exception:
+            return False
 
     def _has_conflict(self, customer_id: str, pref_type: str, value: str) -> bool:
         """同类型但值不同 → 记为一次冲突（保留两条，靠 confidence 排序）。"""

@@ -222,3 +222,27 @@ async def test_api_status_and_run(monkeypatch, db):
 
     listing = await dream_api.runs(customer_id=CUSTOMER, limit=10)
     assert listing.data["runs"]
+
+# ---------------------------------------------------------------------------
+# 语义去重（向量相似度）
+# ---------------------------------------------------------------------------
+def test_semantic_dedupe_with_similar_value(service, db, monkeypatch):
+    """「长弓溪谷」与「长弓溪谷地图」字符串不同，但语义相同 → 判为重复。"""
+
+    def fake_embed(text, *args, **kwargs):
+        # 只要共享"长弓溪谷"就映射到同一向量
+        return [1.0, 0.0] if "长弓溪谷" in text else [0.0, 1.0]
+
+    monkeypatch.setattr("services.text_embedding.embed_input", fake_embed)
+
+    assert service._is_semantically_same("长弓溪谷", "长弓溪谷地图") is True
+    assert service._is_semantically_same("长弓溪谷", "巴克什") is False
+
+
+def test_semantic_dedupe_falls_back_without_embedding(service, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("no embedding")
+
+    monkeypatch.setattr("services.text_embedding.embed_input", boom)
+    # 没有向量时不能误判为重复
+    assert service._is_semantically_same("长弓溪谷", "长弓溪谷地图") is False

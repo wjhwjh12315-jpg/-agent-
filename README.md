@@ -64,6 +64,7 @@ FastAPI + LangChain + FAISS + SQLite + 多 Agent 协作，实现意图识别、R
 - **ReAct 主管 Agent**：把咨询 / 约局 / 画像封装成工具，由主管按 `Thought → Action → Observation` 规划调用（最多 4 步）；约局进行中走**粘性路由**直接续约局，不让规划打断多轮槽位。
 - **工具治理**：工具白名单（模型编不出来）、风险分级（read / write / high，high 拒绝执行）、参数校验、**审计日志**（`audit_logs` + 按 `trace_id` 复盘）。
 - **分层记忆**：会话短期窗口 + 长期 `memory_items`；召回分 = 语义 0.6 + 时效 0.3 + 重要度 0.1，Top-5；窗口占用 60% 时把旧消息压成一条摘要记忆。
+- **AutoDream 沉淀**：累计 5 次会话且间隔 24 小时后，增量回放行为流水（checkpoint 保证幂等），抽取 mode/map/escort/budget 偏好并写回；同值去重、异值记冲突，任务锁 10 分钟 TTL 防并发。
 - **EDD 评估与门禁**：路由 / 槽位 / RAG / 计价 / 安全五组用例，`eval_report.py --strict` 接进 CI，指标退化就红。
 - **可观测**：OpenTelemetry 追踪（`OTEL_ENABLED=true` 启用，未启用时零开销），ReAct 的规划与每次工具调用各落一个 span。
 - **智能约局匹配**：按 模式 / 地图 / 性别 硬过滤 → 档期与席位校验 → 口碑排序；支持单护 / 双护，双护要凑齐两位可用的人，凑不齐会直说而不是悄悄降级。
@@ -257,6 +258,7 @@ Delta Escort AI Agent/
 │   ├── chat_jobs.py                   # 提问受理 / 进度查询（后台生成）
 │   ├── agent.py                       # ReAct 规划 / 工具白名单 / 审计查询
 │   ├── memory.py                      # 长期记忆：写入 / 召回 / 列表
+│   ├── dream.py                       # AutoDream：状态 / 触发 / 历史
 │   ├── knowledge.py                   # 知识库 CRUD + 检索
 │   ├── consultation.py                # 咨询问答
 │   ├── task.py                        # 纯意图分类
@@ -270,6 +272,7 @@ Delta Escort AI Agent/
 │   ├── escort_service.py              # 护航员与档期（席位约束）
 │   ├── knowledge_service.py           # 知识库 + 三段式检索编排
 │   ├── memory_service.py              # 分层记忆：加权召回 + 滚动摘要
+│   ├── dream_service.py               # AutoDream：增量回放 + 去重/冲突 + 检查点
 │   ├── audit_service.py               # 工具调用审计
 │   ├── eval_service.py                # EDD 评估（5 组用例 + 阈值）
 │   ├── escort_similarity.py           # 专长相似度替补
@@ -290,7 +293,7 @@ Delta Escort AI Agent/
 ├── config/                            # 常量枚举、时区、库配置、模型工厂、赛季日历
 ├── web/                               # 路由 + 6 个页面 + 静态样式
 ├── scripts/                           # setup.ps1 / smoke_test.ps1 / 数据复位
-├── tests/                             # 325 项离线测试
+├── tests/                             # 340 项离线测试
 ├── docs/                              # 设计说明、面试手册、代码精读、Postman、MCP
 ├── .github/workflows/                 # CI / Release / Deploy
 ├── data/                              # SQLite（gitignore）
@@ -396,7 +399,7 @@ powershell -ExecutionPolicy Bypass -File .\run.ps1
 > 36 个请求覆盖全部端点，说明见 [docs/postman/README.md](docs/postman/README.md)。
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest          # 325 项，全程离线
+.\.venv\Scripts\python.exe -m pytest          # 340 项，全程离线
 powershell -ExecutionPolicy Bypass -File .\scripts\smoke_test.ps1   # 起服务打真实接口
 ```
 
@@ -422,6 +425,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\smoke_test.ps1   # 起服务�
 | `test_eval_gate.py` | EDD 指标阈值门禁 |
 | `test_escort_similarity.py` | 专长相似度（Embedding / 词面降级） |
 | `test_telemetry.py` | OTel 启停、空操作、SDK 缺失降级 |
+| `test_dream.py` | AutoDream 触发/幂等/去重/冲突/任务锁 |
 测试全部使用假模型，**不需要联网也不需要 API Key**。
 
 ---
@@ -506,7 +510,7 @@ git commit -m "chore: 移除本地环境文件"
 
 | 工作流 | 触发 | 做什么 |
 |---|---|---|
-| `ci.yml` | push 到 main/develop、PR | **lint**（ruff 语法级）→ **test**（py3.11 + 3.12 双版本跑 325 项测试 + EDD 门禁）→ **smoke**（真起服务打 `/healthz`、首页、护航员、报价）→ **docker build**（只构建不推送） |
+| `ci.yml` | push 到 main/develop、PR | **lint**（ruff 语法级）→ **test**（py3.11 + 3.12 双版本跑 340 项测试 + EDD 门禁）→ **smoke**（真起服务打 `/healthz`、首页、护航员、报价）→ **docker build**（只构建不推送） |
 | `release.yml` | 打 `v*` tag、手动 | 构建镜像并推送到 **GHCR**，自动打 `v1.2.3` / `1.2` / `latest` 等标签 |
 | `deploy.yml` | 手动（workflow_dispatch） | SSH 到服务器 `pull` + `up -d`，再打一次 `/healthz` |
 
