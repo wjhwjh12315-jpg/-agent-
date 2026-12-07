@@ -11,6 +11,22 @@ from db.db_router import DatabaseRouter
 from services.escort_service import EscortService
 
 
+@pytest.fixture(autouse=True)
+def _disable_rerank(monkeypatch):
+    """测试默认关掉 CrossEncoder 重排。
+
+    原因：装了 sentence-transformers 之后，`RAG_RERANK=auto` 会让每次检索都加载
+    并运行 1.1GB 的模型，测试从 40s 涨到 148s——**测试应该验证逻辑，不是模型质量**。
+    需要验证重排选择的用例，自己在用例里显式传 mode 或 monkeypatch 环境变量。
+    """
+    from services.retrieval.config import reset_retrieval_config
+
+    monkeypatch.setenv("RAG_RERANK", "off")
+    reset_retrieval_config()
+    yield
+    reset_retrieval_config()
+
+
 @pytest.fixture()
 def db(tmp_path):
     """独立的临时数据库。"""

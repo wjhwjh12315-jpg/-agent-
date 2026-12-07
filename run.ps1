@@ -1,4 +1,4 @@
-﻿# 启动 Delta Escort AI Agent
+# 启动 Delta Escort AI Agent
 # 用法： powershell -ExecutionPolicy Bypass -File .\run.ps1 [-Port 8000]
 
 param(
@@ -20,6 +20,13 @@ if (-not (Test-Path $Python)) {
 $env:PYTHONUTF8 = '1'
 $env:PYTHONIOENCODING = 'utf-8'
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
+
+# 重排模型缓存：默认会落在 C:\Users\<你>\.cache\huggingface（1GB+）。
+# 这里把 HF_HOME 指到项目外的 D 盘目录，避免占系统盘；目录不存在就跳过（没装重排器也不影响启动）。
+if (-not $env:HF_HOME -and (Test-Path 'D:\hf-cache')) {
+    $env:HF_HOME = 'D:\hf-cache'
+    Write-Host "    HF_HOME=$env:HF_HOME（重排模型缓存）" -ForegroundColor DarkGray
+}
 
 if (-not (Test-Path "data")) {
     New-Item -ItemType Directory -Force -Path "data" | Out-Null
