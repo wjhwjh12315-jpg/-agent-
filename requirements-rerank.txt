@@ -1,0 +1,13 @@
+# 可选：CrossEncoder 重排（不装也能跑，检索会跳过重排）
+#
+# 安装（建议先单独装 CPU 版 torch，避免 pip 拉到 2GB+ 的 CUDA 版本）：
+#   .\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+#   .\.venv\Scripts\python.exe -m pip install -r requirements-rerank.txt
+#
+# 启用（.env）：
+#   RAG_RERANK=auto
+#   RAG_RERANK_MODEL=BAAI/bge-reranker-base
+#
+# 注意：模型权重在首次使用时才下载（约 1.1 GB），不放在仓库里。
+
+sentence-transformers>=3.0
