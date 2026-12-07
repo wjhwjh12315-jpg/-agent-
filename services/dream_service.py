@@ -18,6 +18,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 from db.db_router import DatabaseRouter, resolve_db
+from config.time_config import time_config
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +56,9 @@ class DreamService:
         }
 
     def should_run(self, customer_id: str, now: Optional[datetime] = None) -> Tuple[bool, str]:
-        now = now or datetime.now()
+        # 必须用业务时区（北京时间 naive）：落库的 finished_at 就是这个口径。
+        # 用 datetime.now() 会在 UTC 服务器上慢 8 小时，导致「间隔 24h」判断错。
+        now = now or time_config.now_naive()
         state = self.state(customer_id)
 
         if state["sessions"] < MIN_SESSIONS:

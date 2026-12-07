@@ -27,6 +27,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Sequence
 
 from db.db_router import DatabaseRouter, resolve_db
+from config.time_config import time_config
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +93,8 @@ class MemoryService:
             return []
 
         query_vector = self._embed(query)
-        now = datetime.now()
+        # 与落库口径一致（北京时间 naive）；用 datetime.now() 在 UTC 机器上会算错时效分
+        now = time_config.now_naive()
 
         scored: List[Dict[str, Any]] = []
         for item in items:

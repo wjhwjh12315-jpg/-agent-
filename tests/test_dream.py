@@ -5,6 +5,8 @@
 
 from datetime import datetime, timedelta
 
+from config.time_config import time_config
+
 import pytest
 
 from services.dream_service import MIN_SESSIONS, STATUS_SKIPPED, STATUS_SUCCEEDED, DreamService
@@ -70,7 +72,7 @@ def test_ready_after_interval(service, db):
     seed_behaviors(db, MIN_SESSIONS)
     service.run(CUSTOMER, force=True)
 
-    later = datetime.now() + timedelta(hours=25)
+    later = time_config.now_naive() + timedelta(hours=25)
     can_run, _ = service.should_run(CUSTOMER, now=later)
     assert can_run is True
 
@@ -187,7 +189,7 @@ def test_stale_lock_is_reclaimed(service, db):
 
     with db.session_manager.session_scope() as session:
         session.query(DreamRun).filter(DreamRun.id == run_id).update(
-            {"started_at": datetime.now() - timedelta(hours=1)}
+            {"started_at": time_config.now_naive() - timedelta(hours=1)}
         )
 
     assert db.dream.try_lock(CUSTOMER) is not None
@@ -246,3 +248,29 @@ def test_semantic_dedupe_falls_back_without_embedding(service, monkeypatch):
     monkeypatch.setattr("services.text_embedding.embed_input", boom)
     # 没有向量时不能误判为重复
     assert service._is_semantically_same("长弓溪谷", "长弓溪谷地图") is False
+
+def test_should_run_uses_business_timezone(service, db, monkeypatch):
+    """回归：默认 now 必须取业务时区（北京时间 naive），不能用 datetime.now()。
+
+    CI 跑在 UTC 上，用本地时间会比北京时间慢 8 小时，导致 24 小时间隔判断错误。
+    """
+    seed_behaviors(db, MIN_SESSIONS)
+    service.run(CUSTOMER, force=True)
+
+    from config.time_config import time_config
+
+    # 把"业务现在"定在成功那一刻 +25 小时：应当允许再次沉淀
+    last = service.state(CUSTOMER)["last_success"]
+    finished = datetime.strptime(last["finished_at"], "%Y-%m-%d %H:%M:%S")
+    monkeypatch.setattr(
+        time_config, "now_naive", lambda: finished + timedelta(hours=25)
+    )
+    can_run, _ = service.should_run(CUSTOMER)
+    assert can_run is True
+
+    # 只过 1 小时则不允许
+    monkeypatch.setattr(
+        time_config, "now_naive", lambda: finished + timedelta(hours=1)
+    )
+    can_run, _ = service.should_run(CUSTOMER)
+    assert can_run is False
