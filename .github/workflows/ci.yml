@@ -66,6 +66,17 @@ jobs:
       - name: MCP 协议自检
         run: python -m mcp_server --selftest
 
+      - name: EDD 门禁（路由/槽位/RAG/计价/安全）
+        run: |
+          python scripts/eval_report.py
+          python scripts/eval_report.py --strict
+          {
+            echo "### EDD 评估"
+            echo '```'
+            python scripts/eval_report.py | tail -n +2
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   # ---------------------------------------------------------------------------
   # 3. 启动冒烟：真把服务跑起来，打几个不依赖模型的接口
   # ---------------------------------------------------------------------------
