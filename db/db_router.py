@@ -13,6 +13,7 @@ from typing import Optional
 from db.repositories import (
     AuditRepository,
     CustomerRepository,
+    DreamRepository,
     EscortRepository,
     KnowledgeRepository,
     MemoryRepository,
@@ -33,6 +34,7 @@ class DatabaseRouter:
         self._customers = CustomerRepository(self.session_manager)
         self._audit = AuditRepository(self.session_manager)
         self._memory = MemoryRepository(self.session_manager)
+        self._dream = DreamRepository(self.session_manager)
 
     @property
     def escorts(self) -> EscortRepository:
@@ -57,6 +59,10 @@ class DatabaseRouter:
     @property
     def memory(self) -> MemoryRepository:
         return self._memory
+
+    @property
+    def dream(self) -> DreamRepository:
+        return self._dream
 
     def close(self) -> None:
         self.session_manager.close()

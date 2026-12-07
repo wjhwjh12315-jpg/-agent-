@@ -248,3 +248,25 @@ class MemoryItem(Base):
     embedding = Column(JSON, nullable=True)
     created_at = Column(DateTime, default=_now, index=True)
     last_used_at = Column(DateTime, nullable=True)
+
+
+class DreamRun(Base):
+    """AutoDream 运行记录：任务锁 + 检查点。
+
+    幂等的关键：`checkpoint_id` 记录"回放到哪条行为"，
+    下次只处理 id 更大的行为，重复跑不会重复写偏好。
+    """
+
+    __tablename__ = "dream_runs"
+
+    id = Column(Integer, primary_key=True)
+    customer_id = Column(String, nullable=False, default="default_customer", index=True)
+    status = Column(String, default="running", index=True)   # running/succeeded/failed
+    checkpoint_id = Column(Integer, default=0)
+    processed = Column(Integer, default=0)
+    applied = Column(Integer, default=0)
+    skipped = Column(Integer, default=0)
+    conflicts = Column(Integer, default=0)
+    started_at = Column(DateTime, default=_now, index=True)
+    finished_at = Column(DateTime, nullable=True)
+    error = Column(Text, nullable=True)

@@ -5,6 +5,7 @@ from .chat_jobs import router as chat_jobs_router
 from .consultation import router as consultation_router
 from .customer_behavior import router as customer_behavior_router
 from .customer_behavior import router_legacy as customer_behavior_legacy_router
+from .dream import router as dream_router
 from .escort import router as escort_router
 from .knowledge import router as knowledge_router
 from .memory import router as memory_router
@@ -19,6 +20,7 @@ api_routers = [
     chat_jobs_router,
     knowledge_router,
     memory_router,
+    dream_router,
     escort_router,
     order_router,
     customer_behavior_router,
