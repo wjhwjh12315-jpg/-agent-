@@ -70,6 +70,24 @@ class OrderAgent:
         self.last_order: Optional[Dict[str, Any]] = None
 
     # ------------------------------------------------------------------
+    # 只有这些字段代表"客户真的说了点什么"；slots=1、ask_counts={} 之类是默认值
+    _DRAFT_EVIDENCE_FIELDS = (
+        "mode", "package", "map_name", "rounds", "target_w", "platform",
+        "tier_choice", "start_time", "escort_name", "gender", "escort_count",
+        "remark", "customer_age",
+    )
+
+    def has_active_draft(self) -> bool:
+        """是否正处于约局流程中（用来做粘性路由，别让 ReAct 把多轮打断）。"""
+        if not self.draft:
+            return False
+        if self.draft.get("awaiting_order_confirmation"):
+            return True
+        for key in self._DRAFT_EVIDENCE_FIELDS:
+            if self.draft.get(key) not in (None, "", [], {}):
+                return True
+        return bool(self.draft.get("prefer_any_escort"))
+
     def set_shared_state(self, shared_state) -> None:
         self.state = shared_state
 

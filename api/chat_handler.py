@@ -13,11 +13,15 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import AsyncGenerator, Dict, Optional
+from typing import TYPE_CHECKING, AsyncGenerator, Dict, Optional
 
 from agents.consultant_agent import ConsultantAgent
 from agents.order_agent import OrderAgent
 from agents.task_classification_agent import TaskClassificationAgent
+from config.settings import settings
+
+if TYPE_CHECKING:  # 只用于类型标注，避免运行时循环导入
+    from agents.react.router import ReActRouter
 
 logger = logging.getLogger(__name__)
 
@@ -31,10 +35,13 @@ MAX_JOBS = 300
 
 @dataclass
 class ChatSession:
-    """一个独立会话持有的三个 Agent。"""
+    """一个独立会话持有的 Agent 组。"""
 
     session_id: str
     task_agent: TaskClassificationAgent
+    order_agent: Optional[OrderAgent] = None
+    consultant_agent: Optional[ConsultantAgent] = None
+    supervisor: Optional["ReActRouter"] = None
     created_at: float = field(default_factory=time.time)
     last_used: float = field(default_factory=time.time)
     turns: int = 0
@@ -58,7 +65,25 @@ class ChatSessionManager:
         order_agent = OrderAgent(session_id=session_id)
         consultant_agent = ConsultantAgent(session_id=session_id)
         task_agent = TaskClassificationAgent(order_agent, consultant_agent)
-        return ChatSession(session_id=session_id, task_agent=task_agent)
+        # 主管 Agent：把三个子 Agent 包成工具，按 ReAct 规划调用
+        supervisor = None
+        if settings.supervisor_mode == "react":
+            from agents.react import ReActRouter
+            from agents.react.tools import build_default_registry
+            from services.audit_service import AuditService
+
+            registry = build_default_registry(
+                consultant=consultant_agent, order_agent=order_agent
+            )
+            supervisor = ReActRouter(registry=registry, audit=AuditService())
+
+        return ChatSession(
+            session_id=session_id,
+            task_agent=task_agent,
+            order_agent=order_agent,
+            consultant_agent=consultant_agent,
+            supervisor=supervisor,
+        )
 
     def get_or_create(self, session_id: Optional[str] = None) -> ChatSession:
         session_id = session_id or str(uuid.uuid4())
@@ -233,6 +258,19 @@ async def ProcessUserInput_stream(
     session = session_manager.get_or_create(session_id)
     session.touch()
     try:
+        # 粘性路由：已经在约局流程里就直接继续，别让规划打断多轮槽位
+        order_agent = getattr(session, "order_agent", None)
+        supervisor = getattr(session, "supervisor", None)
+        if order_agent is not None and order_agent.has_active_draft():
+            async for token in order_agent.run_stream(user_input, category="order"):
+                yield token
+            return
+
+        if supervisor is not None:
+            async for token in supervisor.stream(user_input):
+                yield token
+            return
+
         async for token in session.task_agent.classify_task_stream(user_input):
             yield token
     except Exception as exc:

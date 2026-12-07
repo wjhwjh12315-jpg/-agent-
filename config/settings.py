@@ -20,5 +20,10 @@ class AppSettings:
         # 单会话场景下的默认客户 ID；接入登录后只需改这一处
         self.default_customer_id = os.getenv("DEFAULT_CUSTOMER_ID", "default_customer")
 
+        # 主管 Agent 模式：react（默认，ReAct 规划）/ classifier（纯分类器路由）
+        self.supervisor_mode = (
+            os.getenv("SUPERVISOR_MODE", "react").strip().lower() or "react"
+        )
+
 
 settings = AppSettings()

@@ -27,6 +27,7 @@ from config.constants import (
 from config.time_config import time_config
 from db.db_router import DatabaseRouter, resolve_db
 
+from . import escort_similarity
 from .escort_service import EscortService
 from .guard_service import ComplianceGuard
 from .quote_service import QuoteService
@@ -511,13 +512,24 @@ class OrderService:
         return self.escort_service.estimate_end_time(req.start_time, minutes)
 
     def _skill_alternatives(self, req: OrderRequest) -> List[Dict[str, Any]]:
-        """按模式/地图找替补（不校验档期，仅用于纠错提示）。"""
+        """按模式/地图找替补，并按「专长相似度」排序（不校验档期）。"""
         if not req.start_time:
-            return self.escort_service.find_by_skill(req.mode, req.map_name)
-        end_time = self._compute_end_time(req)
-        return self.escort_service.get_available_escorts(
-            req.start_time, end_time, mode=req.mode, map_name=req.map_name, slots=req.slots
+            candidates = self.escort_service.find_by_skill(req.mode, req.map_name)
+        else:
+            end_time = self._compute_end_time(req)
+            candidates = self.escort_service.get_available_escorts(
+                req.start_time, end_time,
+                mode=req.mode, map_name=req.map_name, slots=req.slots,
+            )
+        if not candidates:
+            return []
+
+        # 指定的人约不上时，用专长文本做相似度排序：标签过滤只保证"模式对"，
+        # 客户嘴里的"稳一点""带新人不嫌烦"只能靠语义匹配。
+        query_text = escort_similarity.build_query_text(
+            mode=req.mode, map_name=req.map_name, package=req.package
         )
+        return escort_similarity.rank_escorts(query_text, candidates)
 
     @staticmethod
     def _generate_order_no() -> str:
