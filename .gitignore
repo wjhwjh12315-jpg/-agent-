@@ -19,6 +19,9 @@ pip-wheel-metadata/
 venv/
 env/
 ENV/
+# 临时/一次性的虚拟环境（例如验证 CI 依赖时另开的），避免误提交
+.venv-ci/
+.venv-*/
 
 # --- Environment & secrets ---
 .env

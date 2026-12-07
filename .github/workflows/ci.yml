@@ -66,6 +66,14 @@ jobs:
       - name: MCP 协议自检
         run: python -m mcp_server --selftest
 
+      - name: 失败时把 pytest 输出写进 annotation
+        # 公开仓库读不到 job 日志，用 ::error:: 把关键信息转成 check-run annotation
+        if: failure()
+        run: |
+          python -m pytest -x -q 2>&1 | tail -40 | while IFS= read -r line; do
+            echo "::error::${line}"
+          done || true
+
       - name: EDD 门禁（路由/槽位/RAG/计价/安全）
         run: |
           python scripts/eval_report.py
