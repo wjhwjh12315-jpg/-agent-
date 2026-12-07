@@ -201,3 +201,30 @@ class CustomerRecommendation(Base):
     sent_at = Column(DateTime, nullable=True)
 
     escort = relationship("Escort")
+
+
+class AuditLog(Base):
+    """工具调用审计。
+
+    为什么要单独一张表而不是只打日志
+    --------------------------------
+    1. 审计要能**按 trace 复盘**：一次规划里每一步调了什么工具、参数是什么、
+       结果如何，日志文件里散落很难串起来；
+    2. 日志可以丢，审计不能丢——它是"越权/误调用"发生后的追责依据；
+    3. 后续做 Agent 轨迹评测时，这张表就是现成的样本来源。
+
+    只存摘要：`args_digest` / `detail` 都截断，避免把整段客户对话塞进库。
+    """
+
+    __tablename__ = "audit_logs"
+
+    id = Column(Integer, primary_key=True)
+    trace_id = Column(String, nullable=False, index=True)
+    ts = Column(DateTime, default=_now, index=True)
+    actor = Column(String, default="supervisor")      # supervisor / api / scheduler
+    action = Column(String, nullable=False, index=True)  # 工具名，或 blocked:xxx / final
+    risk = Column(String, default="")                 # read / write / high / unknown
+    ok = Column(Integer, default=1)
+    args_digest = Column(String, default="")          # 参数摘要（截断）
+    detail = Column(String, default="")               # Observation 摘要（截断）
+    elapsed_ms = Column(Integer, default=0)

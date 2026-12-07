@@ -327,6 +327,8 @@ async def test_plan_endpoint_shape(monkeypatch):
             return PlanResult(answer="[REPLY][调度台]ok", steps=1, stopped="final")
 
     monkeypatch.setattr(agent_api, "ReActRouter", StubRouter)
+    # 审计用真实 DB 会污染本地库，测试里直接关掉
+    monkeypatch.setattr(agent_api, "_build_audit", lambda: None)
 
     response = await agent_api.plan(agent_api.PlanRequest(message="你好"))
     data = response.data
@@ -358,3 +360,25 @@ async def test_tools_endpoint_lists_whitelist():
     assert names == {"consult_knowledge", "analyze_customer", "create_booking"}
     assert all(tool["risk"] in {"read", "write", "high"} for tool in response.data["tools"])
     json.dumps(response.data)   # 必须可序列化
+
+# ---------------------------------------------------------------------------
+# 内部标记剥离（审计与 Observation 都要用）
+# ---------------------------------------------------------------------------
+def test_strip_internal_keeps_reply_on_same_line():
+    """踩过的坑：THOUGHT 和 REPLY 在同一行，按行删会把答复一起删掉。"""
+    from agents.react.tools import strip_internal
+
+    text = "[THOUGHT][咨询机器人]检索到 3 条[REPLY][咨询机器人]68 元"
+    stripped = strip_internal(text)
+
+    assert "68 元" in stripped
+    assert "检索到" not in stripped
+
+
+def test_strip_internal_handles_multiline_and_plain():
+    from agents.react.tools import strip_internal
+
+    assert strip_internal("[THOUGHT][a]想\n[REPLY][b]说") == "[b]说"
+    assert strip_internal("[THOUGHT][a]只想") == ""
+    assert strip_internal("纯文本") == "纯文本"
+    assert strip_internal("") == ""

@@ -11,6 +11,7 @@ import threading
 from typing import Optional
 
 from db.repositories import (
+    AuditRepository,
     CustomerRepository,
     EscortRepository,
     KnowledgeRepository,
@@ -29,6 +30,7 @@ class DatabaseRouter:
         self._orders = OrderRepository(self.session_manager)
         self._knowledge = KnowledgeRepository(self.session_manager)
         self._customers = CustomerRepository(self.session_manager)
+        self._audit = AuditRepository(self.session_manager)
 
     @property
     def escorts(self) -> EscortRepository:
@@ -45,6 +47,10 @@ class DatabaseRouter:
     @property
     def customers(self) -> CustomerRepository:
         return self._customers
+
+    @property
+    def audit(self) -> AuditRepository:
+        return self._audit
 
     def close(self) -> None:
         self.session_manager.close()

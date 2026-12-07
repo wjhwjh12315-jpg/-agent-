@@ -22,8 +22,8 @@ from config.settings import settings
 
 RiskLevel = str  # read / write / high
 
-# 从工具输出里剥掉内部推理行，只留客户能看到的部分
-_THOUGHT_LINE = re.compile(r"\[THOUGHT\][^\n]*\n?")
+# 工具输出里的分段标记：`[THOUGHT][机器人名]...` / `[REPLY][机器人名]...`
+_MARKER = re.compile(r"\[(THOUGHT|REPLY|ERROR)\]")
 
 
 @dataclass(frozen=True)
@@ -64,8 +64,35 @@ class ToolResult:
 
 
 def strip_internal(text: str) -> str:
-    """去掉 `[THOUGHT]` 行，供 Observation 使用。"""
-    return _THOUGHT_LINE.sub("", text or "").strip()
+    """只保留 `[REPLY]` / `[ERROR]` 段，丢掉 `[THOUGHT]` 段。
+
+    注意不能按"行"剥：工具输出常常是
+    `[THOUGHT][咨询机器人]检索到 3 条[REPLY][咨询机器人]68 元`
+    ——**同一行里既有思考也有答复**，按行整体删会把答复一起删掉（踩过）。
+
+    所以按标记分段：遇到 THOUGHT 段丢弃，遇到 REPLY/ERROR 段保留。
+    """
+    if not text:
+        return ""
+
+    segments: List[str] = []
+    current: Optional[str] = None
+    cursor = 0
+
+    for match in _MARKER.finditer(text):
+        if current in ("REPLY", "ERROR"):
+            segments.append(text[cursor : match.start()])
+        current = match.group(1)
+        cursor = match.end()
+
+    if current in ("REPLY", "ERROR"):
+        segments.append(text[cursor:])
+
+    # 没有任何标记：原样返回（例如画像工具输出的纯文本）
+    if current is None:
+        return text.strip()
+
+    return "".join(segments).strip()
 
 
 # ---------------------------------------------------------------------------

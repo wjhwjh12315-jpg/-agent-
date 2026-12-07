@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+import uuid
 from dataclasses import asdict, dataclass, field
 from typing import Any, AsyncGenerator, Dict, List, Optional
 
@@ -59,13 +60,15 @@ class PlanResult:
     trace: List[StepTrace] = field(default_factory=list)
     outputs: List[str] = field(default_factory=list)
     steps: int = 0
-    stopped: str = "final"   # final / max_steps / no_tool / empty
+    stopped: str = "final"   # final / max_steps / model_error / empty
+    trace_id: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "answer": self.answer,
             "steps": self.steps,
             "stopped": self.stopped,
+            "trace_id": self.trace_id,
             "trace": [step.to_dict() for step in self.trace],
         }
 
@@ -79,6 +82,7 @@ class ReActRouter:
         registry: Optional[Dict[str, ToolSpec]] = None,
         max_steps: int = REACT_MAX_STEPS,
         db=None,
+        audit=None,
     ):
         if llm is None:
             from config.model_provider import create_chat_model
@@ -88,6 +92,9 @@ class ReActRouter:
         self.registry = registry if registry is not None else build_default_registry(db=db)
         self.max_steps = max(1, int(max_steps))
         self.catalog = tool_catalog_text(self.registry)
+        # 审计服务（可选）：记录每一次工具调用与拦截，便于复盘越权/误调用
+        self.audit = audit
+        self.last_trace_id = ""
 
     # ------------------------------------------------------------------
     async def plan(self, user_input: str) -> PlanResult:
@@ -96,6 +103,8 @@ class ReActRouter:
         if not user_input:
             return PlanResult(answer="", stopped="empty")
 
+        trace_id = uuid.uuid4().hex[:12]
+        self.last_trace_id = trace_id
         system = build_system_prompt(self.catalog, self.max_steps)
         scratchpad: List[str] = []
         outputs: List[str] = []
@@ -114,7 +123,7 @@ class ReActRouter:
                 logger.error("ReAct 规划调用模型失败：%s", exc)
                 answer = outputs[-1] if outputs else _NO_RESULT
                 return PlanResult(answer=answer, trace=trace, outputs=outputs,
-                                  steps=step - 1, stopped="model_error")
+                                  steps=step - 1, stopped="model_error", trace_id=trace_id)
 
             parsed = parse_step(getattr(response, "content", "") or "")
             elapsed = int((time.monotonic() - started) * 1000)
@@ -126,6 +135,7 @@ class ReActRouter:
                     StepTrace(step=step, thought=parsed.thought, action=None,
                               observation="（收尾）", elapsed_ms=elapsed)
                 )
+                self._record(trace_id, "final", "", True, {}, last_final, elapsed)
                 break
 
             # 2. 白名单校验
@@ -144,6 +154,10 @@ class ReActRouter:
                               observation=observation, ok=False, elapsed_ms=elapsed)
                 )
                 logger.warning("ReAct 拒绝未知工具：%s", parsed.action)
+                self._record(
+                    trace_id, str(parsed.action or "unknown"), "unknown", False,
+                    parsed.action_input, observation, elapsed,
+                )
                 continue
 
             # 3. 风险拦截
@@ -160,6 +174,10 @@ class ReActRouter:
                               observation=observation, ok=False, elapsed_ms=elapsed)
                 )
                 logger.warning("ReAct 拦截高风险工具：%s", spec.name)
+                self._record(
+                    trace_id, spec.name, spec.risk, False,
+                    parsed.action_input, observation, elapsed,
+                )
                 continue
 
             # 4. 执行工具
@@ -195,19 +213,49 @@ class ReActRouter:
                 "ReAct step=%s action=%s risk=%s ok=%s %sms",
                 step, spec.name, spec.risk, ok, exec_elapsed,
             )
+            self._record(
+                trace_id, spec.name, spec.risk, ok,
+                parsed.action_input, observation, elapsed,
+            )
 
         else:
             # 走完 max_steps 仍没收尾
             answer = outputs[-1] if outputs else _NO_RESULT
             return PlanResult(answer=answer, trace=trace, outputs=outputs,
-                              steps=self.max_steps, stopped="max_steps")
+                              steps=self.max_steps, stopped="max_steps", trace_id=trace_id)
 
         # 正常收尾：优先用工具产出（它带 [REPLY] 标记），否则用 Final Answer
         answer = outputs[-1] if outputs else (last_final or _NO_RESULT)
         return PlanResult(answer=answer, trace=trace, outputs=outputs,
-                          steps=len(trace), stopped="final")
+                          steps=len(trace), stopped="final", trace_id=trace_id)
 
     # ------------------------------------------------------------------
+    def _record(
+        self,
+        trace_id: str,
+        action: str,
+        risk: str,
+        ok: bool,
+        args,
+        detail: str,
+        elapsed_ms: int,
+    ) -> None:
+        """写审计。任何异常都吞掉——审计不能影响客户体验。"""
+        if self.audit is None:
+            return
+        try:
+            self.audit.record(
+                trace_id=trace_id,
+                action=action,
+                risk=risk,
+                ok=ok,
+                args=args if isinstance(args, dict) else {},
+                detail=detail,
+                elapsed_ms=elapsed_ms,
+            )
+        except Exception as exc:
+            logger.warning("审计写入失败（已忽略）：%s", exc)
+
     async def stream(self, user_input: str) -> AsyncGenerator[str, None]:
         """流式入口：把每一步的工具产出逐段吐给前端。
 
