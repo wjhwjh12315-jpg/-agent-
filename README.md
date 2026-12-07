@@ -8,7 +8,7 @@ FastAPI + LangChain + FAISS + SQLite + 多 Agent 协作，实现意图识别、R
 
 > 设计取舍见 [docs/设计说明.md](docs/设计说明.md)，接口调试见 [docs/postman/README.md](docs/postman/README.md)。
 > 想把这个项目讲清楚（面试 / 答辩），看 [docs/项目详解与面试手册.md](docs/项目详解与面试手册.md)：
-> 架构拆解 + 68 道带答案的面试题 + 追问链 + 白板设计题 + 代码走读路线。
+> 架构拆解 + 69 道带答案的面试题 + 追问链 + 白板设计题 + 代码走读路线。
 > 要看具体某段代码为什么这么写，看 [docs/代码精读.md](docs/代码精读.md)：六组核心函数的行内注解。
 
 ---
@@ -278,7 +278,7 @@ Delta Escort AI Agent/
 ├── config/                            # 常量枚举、时区、库配置、模型工厂、赛季日历
 ├── web/                               # 路由 + 6 个页面 + 静态样式
 ├── scripts/                           # setup.ps1 / smoke_test.ps1 / 数据复位
-├── tests/                             # 230 项离线测试
+├── tests/                             # 246 项离线测试
 ├── docs/                              # 设计说明、面试手册、代码精读、Postman、MCP
 ├── .github/workflows/                 # CI / Release / Deploy
 ├── data/                              # SQLite（gitignore）
@@ -384,7 +384,7 @@ powershell -ExecutionPolicy Bypass -File .\run.ps1
 > 36 个请求覆盖全部端点，说明见 [docs/postman/README.md](docs/postman/README.md)。
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest          # 230 项，全程离线
+.\.venv\Scripts\python.exe -m pytest          # 246 项，全程离线
 powershell -ExecutionPolicy Bypass -File .\scripts\smoke_test.ps1   # 起服务打真实接口
 ```
 
@@ -401,6 +401,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\smoke_test.ps1   # 起服务�
 | `test_game_calendar.py` | 赛季区间与进度、维护窗口四种状态、版本信息、自定义日历文件 |
 | `test_mcp_protocol.py` | MCP 握手与版本协商、工具清单与调用、资源读取、错误码 |
 | `test_retrieval.py` | 分词（不索引单字）、BM25（IDF / 长度归一 / 空结果）、RRF（权重 / 确定性）、重排降级、端到端三段式 |
+| `test_prompt_roles.py` | 系统/用户消息分离、防注入、max_tokens 透传、空回答降级重试 |
 
 测试全部使用假模型，**不需要联网也不需要 API Key**。
 
@@ -486,7 +487,7 @@ git commit -m "chore: 移除本地环境文件"
 
 | 工作流 | 触发 | 做什么 |
 |---|---|---|
-| `ci.yml` | push 到 main/develop、PR | **lint**（ruff 语法级）→ **test**（py3.11 + 3.12 双版本跑 230 项测试）→ **smoke**（真起服务打 `/healthz`、首页、护航员、报价）→ **docker build**（只构建不推送） |
+| `ci.yml` | push 到 main/develop、PR | **lint**（ruff 语法级）→ **test**（py3.11 + 3.12 双版本跑 246 项测试）→ **smoke**（真起服务打 `/healthz`、首页、护航员、报价）→ **docker build**（只构建不推送） |
 | `release.yml` | 打 `v*` tag、手动 | 构建镜像并推送到 **GHCR**，自动打 `v1.2.3` / `1.2` / `latest` 等标签 |
 | `deploy.yml` | 手动（workflow_dispatch） | SSH 到服务器 `pull` + `up -d`，再打一次 `/healthz` |
 

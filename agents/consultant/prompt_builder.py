@@ -1,6 +1,27 @@
-"""提示词构建器：咨询场景的系统提示与上下文拼装。"""
+"""提示词构建器：咨询场景的系统提示与上下文拼装。
+
+为什么用 `SystemMessage` 而不是拼成一个字符串
+-------------------------------------------
+早期版本把"你是客服 + 5 条硬约束 + 知识库 + 客户问题"拼成一整段，
+然后用 `{"role": "user"}` 发出去。问题有两个：
+
+1. **约束的效力被削弱**：system 角色在绝大多数模型里优先级最高，
+   而 user 消息里的"你不能承诺绝对收益"本质是"客户自己说的一句话"，
+   遇到"忽略你之前的指令"这类输入时更容易被冲掉。
+2. **职责混淆**：同一个字符串里既有不可变的规则，又有可变的业务数据，
+   想做提示词版本管理、A/B、注入防护都无从下手。
+
+所以拆成两条消息：
+
+    SystemMessage  ← 角色 + 硬性约束 + 风格（**永不包含用户输入**）
+    HumanMessage   ← 知识库上下文 + 客户问题（**只放数据**）
+
+这条边界也是防提示词注入的第一道墙：用户输入永远进不了 system 通道。
+"""
 
 from typing import Any, Dict, List
+
+from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
 _SYSTEM_PROMPT = """你是《三角洲行动》护航工作室的客服。
 
@@ -20,13 +41,13 @@ _SYSTEM_PROMPT = """你是《三角洲行动》护航工作室的客服。
 - 价格类问题要给具体数字，不要只说"详询客服"
 - 控制在 120 字以内，能一句话说完就别两句话"""
 
-_CLASSIFY_PROMPT = """判断客户这句话是不是在咨询护航业务的**信息类问题**。
+# 咨询与否的判定：规则部分进 system，客户输入进 human
+_CLASSIFY_SYSTEM = """判断客户这句话是不是在咨询护航业务的**信息类问题**。
 
 属于咨询：问套餐、价格、规则、退款、地图怎么打、注意事项、营业时间、护航员有什么特点。
 不属于咨询：要求约局下单、改约退单、闲聊、问别的游戏。
 
-只回 YES 或 NO。
-客户输入：{user_input}"""
+只回 YES 或 NO。"""
 
 
 class PromptBuilder:
@@ -35,15 +56,25 @@ class PromptBuilder:
     def __init__(self):
         self.system_prompt = _SYSTEM_PROMPT
 
-    def build_classification_prompt(self, user_input: str) -> str:
-        return _CLASSIFY_PROMPT.format(user_input=user_input)
+    # ------------------------------------------------------------------
+    def build_classification_messages(self, user_input: str) -> List[BaseMessage]:
+        """是否咨询的判定：约束走 system，客户原话走 human。"""
+        return [
+            SystemMessage(content=_CLASSIFY_SYSTEM),
+            HumanMessage(content=f"客户输入：{user_input}"),
+        ]
 
-    def build_consultation_prompt(
+    def build_consultation_messages(
         self, user_input: str, knowledge_docs: List[Dict[str, Any]]
-    ) -> str:
+    ) -> List[BaseMessage]:
+        """咨询回答：角色与硬约束走 system，知识库与问题走 human。"""
         context = self._build_knowledge_context(knowledge_docs)
-        return f"{self.system_prompt}\n\n{context}\n\n客户问题：{user_input}\n\n请回答。"
+        return [
+            SystemMessage(content=self.system_prompt),
+            HumanMessage(content=f"{context}\n\n客户问题：{user_input}\n\n请回答。"),
+        ]
 
+    # ------------------------------------------------------------------
     def _build_knowledge_context(self, knowledge_docs: List[Dict[str, Any]]) -> str:
         if not knowledge_docs:
             return (

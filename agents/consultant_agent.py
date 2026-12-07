@@ -6,6 +6,7 @@ import logging
 import uuid
 from typing import AsyncGenerator, Optional
 
+from config.constants import CONSULT_MAX_TOKENS
 from config.model_provider import create_chat_model
 from config.settings import settings
 from services.customer_behavior_service import CustomerBehaviorService
@@ -37,13 +38,18 @@ class ConsultantAgent:
         self.unrelated_callback = None
         self._ready = False
 
-        self.llm = create_chat_model(temperature=0.3)
+        # 上限按「思维链 + 正文」给足：推理模型的思维链也计入 max_tokens
+        self.llm = create_chat_model(temperature=0.3, max_tokens=CONSULT_MAX_TOKENS)
+        # 仅在主模型返回空内容时兜底（不设 max_tokens）
+        self.fallback_llm = create_chat_model(temperature=0.3)
         self.knowledge_service = get_knowledge_service()
         self.knowledge_retriever = KnowledgeRetriever(self.knowledge_service)
 
         prompt_builder = PromptBuilder()
         self.consultation_classifier = ConsultationClassifier(self.llm, prompt_builder)
-        self.response_generator = ResponseGenerator(self.llm, prompt_builder)
+        self.response_generator = ResponseGenerator(
+            self.llm, prompt_builder, fallback_llm=self.fallback_llm
+        )
         self.behavior_service = CustomerBehaviorService(db=db)
 
         self.consultation_processor = ConsultationProcessor(

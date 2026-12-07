@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 from functools import lru_cache
+from typing import Optional
 
 from dotenv import load_dotenv
 from langchain_openai import (
@@ -35,8 +36,11 @@ def get_model_provider() -> str:
     return (_env("MODEL_PROVIDER", "azure") or "azure").strip().lower()
 
 
-@lru_cache(maxsize=8)
-def _build_chat_model(provider: str, temperature: float):
+@lru_cache(maxsize=16)
+def _build_chat_model(provider: str, temperature: float, max_tokens: Optional[int] = None):
+    # max_tokens 只在显式指定时传，避免把 None 塞给不同 provider 的校验逻辑
+    limit = {"max_tokens": max_tokens} if max_tokens else {}
+
     if provider == "azure":
         return AzureChatOpenAI(
             azure_deployment=_env("AZURE_OPENAI_DEPLOYMENT"),
@@ -44,6 +48,7 @@ def _build_chat_model(provider: str, temperature: float):
             temperature=temperature,
             azure_endpoint=_env("AZURE_OPENAI_ENDPOINT"),
             api_key=SecretStr(_env("AZURE_OPENAI_API_KEY", "") or ""),
+            **limit,
         )
     if provider in CHAT_PROVIDERS:
         return ChatOpenAI(
@@ -51,6 +56,7 @@ def _build_chat_model(provider: str, temperature: float):
             api_key=SecretStr(_env("LLM_API_KEY", "") or ""),
             base_url=_env("LLM_BASE_URL"),
             temperature=temperature,
+            **limit,
         )
     raise ValueError(
         f"Unsupported MODEL_PROVIDER={provider!r}. "
@@ -81,9 +87,19 @@ def _build_embedding_model(provider: str):
     )
 
 
-def create_chat_model(temperature: float = 0):
-    """创建/复用 chat 模型。"""
-    return _build_chat_model(get_model_provider(), temperature)
+def create_chat_model(temperature: float = 0, max_tokens: Optional[int] = None):
+    """创建/复用 chat 模型。
+
+    `max_tokens` 是**硬上限**（provider 层截断），和"请在 120 字以内"这种
+    提示词约束不是一个量级：
+
+    * 提示词里的字数要求是"请求"，模型可以不听；
+    * `max_tokens` 是"截断"，超了会被服务端直接切断。
+
+    所以面向客户的回答要设这个值——既控成本，也避免模型啰嗦一大段
+    （流式输出时尤其明显：客户会看着它一行行往外冒）。
+    """
+    return _build_chat_model(get_model_provider(), temperature, max_tokens)
 
 
 def create_embedding_model():

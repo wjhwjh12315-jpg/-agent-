@@ -36,8 +36,8 @@ class ConsultationClassifier:
             return True
 
         try:
-            prompt = self.prompt_builder.build_classification_prompt(text)
-            response = await self.llm.ainvoke([{"role": "user", "content": prompt}])
+            messages = self.prompt_builder.build_classification_messages(text)
+            response = await self.llm.ainvoke(messages)
             answer = (getattr(response, "content", "") or "").strip().upper()
             return answer.startswith("YES")
         except Exception:

@@ -153,6 +153,14 @@ class BehaviorAction(str, Enum):
     AFTERSALE = "aftersale"
 
 
+# 面向客户的回答上限。
+#
+# 注意：这不等于"回答 400 token"。**推理模型（qwen3.x / o1 系）的思维链也计入
+# max_tokens**，实测 qwen3.7-plus 回答一句"双护多少钱"要烧 600~850 个 reasoning
+# token，再输出约 100 个 token 的正文。给 400 会变成"想完了没话可说"——
+# 接口 200、content 为空。所以这里按"思维链 + 正文"的总量给足余量。
+CONSULT_MAX_TOKENS = 1200
+
 # 营业时段（小时，左闭右开）——护航工作室夜间是高峰
 BUSINESS_HOURS = (12, 26)  # 12:00 至次日 02:00
 
