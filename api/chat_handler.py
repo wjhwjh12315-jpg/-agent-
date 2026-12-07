@@ -42,6 +42,8 @@ class ChatSession:
     order_agent: Optional[OrderAgent] = None
     consultant_agent: Optional[ConsultantAgent] = None
     supervisor: Optional["ReActRouter"] = None
+    memory: Optional[object] = None
+    history: list = field(default_factory=list)
     created_at: float = field(default_factory=time.time)
     last_used: float = field(default_factory=time.time)
     turns: int = 0
@@ -65,6 +67,9 @@ class ChatSessionManager:
         order_agent = OrderAgent(session_id=session_id)
         consultant_agent = ConsultantAgent(session_id=session_id)
         task_agent = TaskClassificationAgent(order_agent, consultant_agent)
+        from services.memory_service import MemoryService
+
+        memory = MemoryService()
         # 主管 Agent：把三个子 Agent 包成工具，按 ReAct 规划调用
         supervisor = None
         if settings.supervisor_mode == "react":
@@ -75,7 +80,9 @@ class ChatSessionManager:
             registry = build_default_registry(
                 consultant=consultant_agent, order_agent=order_agent
             )
-            supervisor = ReActRouter(registry=registry, audit=AuditService())
+            supervisor = ReActRouter(
+                registry=registry, audit=AuditService(), memory=memory
+            )
 
         return ChatSession(
             session_id=session_id,
@@ -83,6 +90,7 @@ class ChatSessionManager:
             order_agent=order_agent,
             consultant_agent=consultant_agent,
             supervisor=supervisor,
+            memory=memory,
         )
 
     def get_or_create(self, session_id: Optional[str] = None) -> ChatSession:
@@ -217,6 +225,39 @@ async def _run_job(job: ChatJob, message: str) -> None:
         job.error = str(exc)
     finally:
         job.updated_at = time.time()
+        _maybe_rollup(job, message)
+
+
+def _maybe_rollup(job: ChatJob, message: str) -> None:
+    """把这一轮记进会话历史；窗口占用到 60% 就压成一条摘要记忆。
+
+    放在 finally 里：无论成功失败都更新历史，避免窗口永远不推进。
+    任何异常都吞掉——记忆整理不能影响对话。
+    """
+    try:
+        session = session_manager.get_or_create(job.session_id)
+    except Exception:
+        return
+
+    history = getattr(session, "history", None)
+    memory = getattr(session, "memory", None)
+    if history is None or memory is None:
+        return
+
+    class _Turn:
+        __slots__ = ("content",)
+
+        def __init__(self, content: str) -> None:
+            self.content = content
+
+    try:
+        history.append(_Turn(message))
+        history.append(_Turn((job.text or "")[-400:]))
+        while len(history) > 200:          # 硬上限，防止长会话吃内存
+            history.pop(0)
+        memory.maybe_summarize(history, session_id=session.session_id)
+    except Exception as exc:
+        logger.warning("滚动摘要失败（已忽略）：%s", exc)
 
 
 def start_job(message: str, session_id: Optional[str] = None) -> ChatJob:

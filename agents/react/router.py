@@ -84,6 +84,7 @@ class ReActRouter:
         max_steps: int = REACT_MAX_STEPS,
         db=None,
         audit=None,
+        memory=None,
     ):
         if llm is None:
             from config.model_provider import create_chat_model
@@ -95,6 +96,8 @@ class ReActRouter:
         self.catalog = tool_catalog_text(self.registry)
         # 审计服务（可选）：记录每一次工具调用与拦截，便于复盘越权/误调用
         self.audit = audit
+        # 长期记忆（可选）：召回结果会拼进规划提示词
+        self.memory = memory
         self.last_trace_id = ""
 
     # ------------------------------------------------------------------
@@ -107,6 +110,13 @@ class ReActRouter:
         trace_id = uuid.uuid4().hex[:12]
         self.last_trace_id = trace_id
         system = build_system_prompt(self.catalog, self.max_steps)
+
+        memory_block = ""
+        if self.memory is not None:
+            try:
+                memory_block = self.memory.build_prompt_block(user_input)
+            except Exception as exc:
+                logger.warning("长期记忆召回失败（已忽略）：%s", exc)
         scratchpad: List[str] = []
         outputs: List[str] = []
         trace: List[StepTrace] = []
@@ -115,7 +125,9 @@ class ReActRouter:
         for step in range(1, self.max_steps + 1):
             messages = [
                 SystemMessage(content=system),
-                HumanMessage(content=build_user_prompt(user_input, scratchpad)),
+                HumanMessage(
+                    content=build_user_prompt(user_input, scratchpad, memory_block)
+                ),
             ]
             started = time.monotonic()
             try:

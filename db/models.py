@@ -228,3 +228,23 @@ class AuditLog(Base):
     args_digest = Column(String, default="")          # 参数摘要（截断）
     detail = Column(String, default="")               # Observation 摘要（截断）
     elapsed_ms = Column(Integer, default=0)
+
+
+class MemoryItem(Base):
+    """长期记忆条目（跨会话）。
+
+    分层记忆里的"长期"这一层：短期是会话内的最近 N 轮，长期落这张表。
+    召回分 = 语义相似度 × 0.6 + 时效 × 0.3 + 重要度 × 0.1，见 services/memory_service.py。
+    """
+
+    __tablename__ = "memory_items"
+
+    id = Column(Integer, primary_key=True)
+    customer_id = Column(String, nullable=False, default="default_customer", index=True)
+    session_id = Column(String, default="", index=True)
+    kind = Column(String, default="fact")       # fact / preference / event / summary
+    content = Column(Text, nullable=False)
+    importance = Column(Integer, default=3)     # 1~5，越高越不该被遗忘
+    embedding = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=_now, index=True)
+    last_used_at = Column(DateTime, nullable=True)

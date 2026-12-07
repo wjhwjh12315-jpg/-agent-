@@ -42,7 +42,7 @@ Final Answer: <给客户看的话>
 - 写工具（create_booking）可以调，但它内部会先出摘要等客户确认，不会直接成单
 """
 
-_USER = """客户这次说：{user_input}
+_USER = """{memory}客户这次说：{user_input}
 
 {scratchpad}请继续。"""
 
@@ -54,8 +54,16 @@ def build_system_prompt(catalog: str, max_steps: int) -> str:
     return _SYSTEM.format(catalog=catalog, max_steps=max_steps)
 
 
-def build_user_prompt(user_input: str, scratchpad: List[str]) -> str:
+def build_user_prompt(
+    user_input: str, scratchpad: List[str], memory_block: str = ""
+) -> str:
+    """拼用户消息：长期记忆（可选）+ 客户输入 + 已执行步骤。"""
+    memory = f"{memory_block}\n\n" if memory_block else ""
     if not scratchpad:
-        return _USER.format(user_input=user_input, scratchpad=_NO_SCRATCHPAD)
-    body = _SCRATCHPAD_HEADER + "\n".join(f"{index}. {line}" for index, line in enumerate(scratchpad, 1))
-    return _USER.format(user_input=user_input, scratchpad=body + "\n\n")
+        return _USER.format(
+            memory=memory, user_input=user_input, scratchpad=_NO_SCRATCHPAD
+        )
+    body = _SCRATCHPAD_HEADER + "\n".join(
+        f"{index}. {line}" for index, line in enumerate(scratchpad, 1)
+    )
+    return _USER.format(memory=memory, user_input=user_input, scratchpad=body + "\n\n")

@@ -15,6 +15,7 @@ from db.repositories import (
     CustomerRepository,
     EscortRepository,
     KnowledgeRepository,
+    MemoryRepository,
     OrderRepository,
 )
 
@@ -31,6 +32,7 @@ class DatabaseRouter:
         self._knowledge = KnowledgeRepository(self.session_manager)
         self._customers = CustomerRepository(self.session_manager)
         self._audit = AuditRepository(self.session_manager)
+        self._memory = MemoryRepository(self.session_manager)
 
     @property
     def escorts(self) -> EscortRepository:
@@ -51,6 +53,10 @@ class DatabaseRouter:
     @property
     def audit(self) -> AuditRepository:
         return self._audit
+
+    @property
+    def memory(self) -> MemoryRepository:
+        return self._memory
 
     def close(self) -> None:
         self.session_manager.close()
