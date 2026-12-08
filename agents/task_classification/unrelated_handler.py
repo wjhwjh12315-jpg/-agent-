@@ -110,6 +110,18 @@ class UnrelatedHandler:
         self._indexes[kind] = index + 1
         return reply
 
+    def quick_reply(self, text: str) -> Optional[str]:
+        """寒暄即时答复；不是寒暄返回 None。
+
+        为什么需要它：ReAct 主管不认寒暄——客户说「hi」，规划器会拿它去试约局工具，
+        工具回答"不归我管"，再换一个工具……直到步数上限，把一串内部思考暴露给客户。
+        在进规划之前先拦一道，既快（0 次模型调用）又不会绕圈。
+        """
+        kind = self.detect_kind(text)
+        if not kind:
+            return None
+        return self._reply_for(kind)
+
     def _thought_for(self, kind: str) -> str:
         if kind == "greeting":
             return "客户在打招呼，正常回应，并把能办的事说清楚。"

@@ -282,6 +282,33 @@ def get_job(job_id: str) -> Optional[ChatJob]:
 # ---------------------------------------------------------------------------
 # 流式入口（保留：给 /chat/stream 与冒烟脚本用）
 # ---------------------------------------------------------------------------
+_SMALLTALK_HANDLER = None
+
+
+def _quick_smalltalk_reply(text: str) -> Optional[str]:
+    """寒暄（你好 / hi / 谢谢 / 再见）即时答复；不消耗模型调用。
+
+    寒暄识别逻辑复用 `UnrelatedHandler.detect_kind`，避免两处维护关键词。
+    这里只借它的纯函数能力，不碰状态机——真正走分类器时状态由子 Agent 自己管。
+    """
+    global _SMALLTALK_HANDLER
+
+    raw = (text or "").strip()
+    if not raw or len(raw) > 20:
+        return None
+
+    try:
+        if _SMALLTALK_HANDLER is None:
+            from agents.task_classification.state_manager import StateManager
+            from agents.task_classification.unrelated_handler import UnrelatedHandler
+
+            _SMALLTALK_HANDLER = UnrelatedHandler(StateManager())
+        return _SMALLTALK_HANDLER.quick_reply(raw)
+    except Exception as exc:  # 兜底：识别失败就走正常流程
+        logger.debug("寒暄识别失败（忽略）：%s", exc)
+        return None
+
+
 async def ProcessUserInput_stream(
     user_input: str, session_id: Optional[str] = None
 ) -> AsyncGenerator[str, None]:
@@ -305,6 +332,14 @@ async def ProcessUserInput_stream(
         if order_agent is not None and order_agent.has_active_draft():
             async for token in order_agent.run_stream(user_input, category="order"):
                 yield token
+            return
+
+        # 寒暄即时答复：不建规划、不调模型。
+        # 否则「hi」会被规划器拿去试约局工具，工具回"不归我管"再换工具，
+        # 直到步数上限——把一串内部思考暴露给客户（真实踩过的线上问题）。
+        smalltalk = _quick_smalltalk_reply(user_input)
+        if smalltalk:
+            yield f"[REPLY][调度台]{smalltalk}"
             return
 
         if supervisor is not None:

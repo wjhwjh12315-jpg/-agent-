@@ -116,7 +116,8 @@ async def test_classifier_mode_still_works(wire):
     )
     wire(session)
 
-    text = await _collect("你好")
+    # 用业务消息：寒暄会在入口被快路拦截，测不到"回落到分类器"这件事
+    text = await _collect("今晚九点烽火地带三局")
 
     assert "分类器结果" in text
 
@@ -129,7 +130,7 @@ async def test_old_stub_session_without_supervisor_fields(wire):
     )
     wire(session)
 
-    assert "旧路径" in await _collect("你好")
+    assert "旧路径" in await _collect("今晚九点烽火地带三局")
 
 
 def test_has_active_draft_detection(seeded_db):
