@@ -75,15 +75,19 @@ jobs:
           done || true
 
       - name: EDD 门禁（路由/槽位/RAG/计价/安全）
+        # 只跑一次：--strict 负责退出码，输出 tee 出来既进日志又进 Summary。
+        # 之前跑三遍（打一次、判一次、摘要再一次），每次都把 6 组用例重算一遍。
         run: |
-          python scripts/eval_report.py
-          python scripts/eval_report.py --strict
+          set +e
+          python scripts/eval_report.py --strict | tee edd.txt
+          status=${PIPESTATUS[0]}
           {
             echo "### EDD 评估"
             echo '```'
-            python scripts/eval_report.py | tail -n +2
+            tail -n +2 edd.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
 
   # ---------------------------------------------------------------------------
   # 3. 启动冒烟：真把服务跑起来，打几个不依赖模型的接口
