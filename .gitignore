@@ -1,4 +1,4 @@
-# --- Python ---
+﻿# --- Python ---
 __pycache__/
 *.py[cod]
 *$py.class
@@ -56,7 +56,8 @@ htmlcov/
 
 # --- IDE / OS ---
 .idea/
-.vscode/
+.vscode/*
+!.vscode/tasks.json
 *.swp
 *.swo
 .DS_Store

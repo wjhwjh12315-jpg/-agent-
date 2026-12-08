@@ -1,0 +1,54 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "启动服务（8000）",
+      "detail": "调 run.ps1，起 uvicorn；Ctrl+C 停止",
+      "type": "shell",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File .\\run.ps1",
+      "group": { "kind": "build", "isDefault": true },
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "启动服务（自定义端口）",
+      "detail": "会提示输入端口，例如 8001",
+      "type": "shell",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File .\\run.ps1 -Port ${input:port}",
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "跑测试（离线）",
+      "detail": "346 项 pytest，不需要网络",
+      "type": "shell",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q",
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "EDD 评估",
+      "detail": "路由 / 槽位 / RAG / 计价 / 安全 五维指标",
+      "type": "shell",
+      "command": ".venv\\Scripts\\python.exe scripts\\eval_report.py",
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "冒烟测试（起服务打接口）",
+      "detail": "13 项，会占用一个端口",
+      "type": "shell",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File .\\scripts\\smoke_test.ps1",
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    {
+      "id": "port",
+      "type": "promptString",
+      "description": "端口（默认 8000 被占用时换个，如 8001）",
+      "default": "8001"
+    }
+  ]
+}
