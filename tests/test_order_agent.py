@@ -87,7 +87,7 @@ def make_agent(seeded_db):
     def _make(response: str, monkeypatch):
         monkeypatch.setattr(
             "agents.order_agent.create_chat_model",
-            lambda temperature=0: FakeListChatModel(responses=[response]),
+            lambda temperature=0, max_tokens=None, **_: FakeListChatModel(responses=[response]),
         )
         return OrderAgent(db=seeded_db)
 

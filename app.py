@@ -61,6 +61,21 @@ async def initialize_system() -> dict:
     except Exception as exc:
         logger.warning("召回调度器启动失败: %s", exc)
 
+    # 4. 预热重排模型：冷加载 10~15 秒，放后台线程，别让第一个客户等
+    try:
+        import threading
+
+        def _warm() -> None:
+            try:
+                name = knowledge.warm_reranker()
+                logger.info("重排器预热完成：%s", name)
+            except Exception as exc:  # pragma: no cover - 预热失败只降级
+                logger.warning("重排器预热失败（检索将跳过重排）：%s", exc)
+
+        threading.Thread(target=_warm, name="warm-reranker", daemon=True).start()
+    except Exception as exc:
+        logger.warning("重排器预热线程启动失败: %s", exc)
+
     if not is_llm_configured():
         logger.warning(
             "未检测到 LLM 配置：咨询与约局解析将不可用，请在 .env 中填写 LLM_API_KEY"

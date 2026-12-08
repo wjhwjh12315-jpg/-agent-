@@ -21,7 +21,7 @@ from typing import Any, AsyncGenerator, Dict, List, Optional
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from config.constants import REACT_MAX_STEPS, REACT_OBSERVATION_MAX_CHARS
+from config.constants import REACT_MAX_STEPS, REACT_MAX_TOKENS, REACT_OBSERVATION_MAX_CHARS
 from services.telemetry import record_exception, span
 
 from .parser import parse_step
@@ -92,7 +92,7 @@ class ReActRouter:
         if llm is None:
             from config.model_provider import create_chat_model
 
-            llm = create_chat_model(temperature=0)
+            llm = create_chat_model(temperature=0, max_tokens=REACT_MAX_TOKENS)
         self.llm = llm
         self.registry = registry if registry is not None else build_default_registry(db=db)
         self.max_steps = max(1, int(max_steps))
@@ -244,6 +244,21 @@ class ReActRouter:
                 trace_id, spec.name, spec.risk, ok,
                 parsed.action_input, observation, elapsed, tokens=step_tokens,
             )
+
+            # 工具已经产出「给客户看的话」→ 直接收尾，不再多调一次模型复述。
+            if getattr(result, "terminal", False) and ok:
+                answer_text = strip_internal(result.text) or result.text
+                trace.append(
+                    StepTrace(step=step, thought=parsed.thought, action=spec.name,
+                              action_input=parsed.action_input, risk=spec.risk,
+                              observation=digest, ok=True, elapsed_ms=elapsed,
+                              tokens=step_tokens)
+                )
+                return PlanResult(
+                    answer=answer_text, trace=trace, outputs=outputs,
+                    steps=step, stopped="terminal", trace_id=trace_id,
+                    tokens=total_tokens,
+                )
 
         else:
             # 走完 max_steps 仍没收尾

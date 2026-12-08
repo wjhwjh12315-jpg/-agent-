@@ -264,6 +264,20 @@ class KnowledgeService:
             logger.info("检索重排器：%s", self._reranker.describe())
         return self._reranker
 
+    def warm_reranker(self) -> str:
+        """预热重排模型（冷加载 10~15 秒）。
+
+        为什么要预热：模型加载放在第一次检索里，会让第一个客户的提问多等十几秒。
+        服务启动后后台线程跑一次，客户就只会遇到已加载好的模型。
+        """
+        config = get_retrieval_config()
+        reranker = self._get_reranker(config)
+        # CrossEncoder 是懒加载的，真正把权重读进内存
+        load = getattr(reranker, "_load", None)
+        if callable(load):
+            load()
+        return reranker.describe()
+
     async def search(
         self, query: str, top_k: int = 3, category: Optional[str] = None
     ) -> List[Dict[str, Any]]:

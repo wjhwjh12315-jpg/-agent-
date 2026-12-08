@@ -61,13 +61,41 @@ def _env(name: str, default: str | None = None) -> str | None:
     return value if value not in (None, "") else default
 
 
+
+# 推理模型（qwen3 系列）默认会先"想"一大段再回答：一句 70 字的话能烧 1300 token、
+# 单次调用 20~60 秒。客服场景要的是"快而准"，不是"想得深"。
+# 用 DashScope 兼容模式的 enable_thinking 开关把它关掉，实测 60s -> 1.4~2s。
+_THINKING_PROVIDERS = {"qwen", "openai-compatible"}
+
+
+def thinking_enabled() -> bool:
+    """是否保留模型思考链（默认关闭）。
+
+    环境变量 `LLM_ENABLE_THINKING=true` 时才开——调试复杂推理问题可以临时打开。
+    """
+    raw = (_env("LLM_ENABLE_THINKING", "false") or "false").strip().lower()
+    return raw in {"1", "true", "yes", "on"}
+
+
+def _thinking_extra_body(provider: str) -> dict:
+    """只在支持该参数的 provider 上传 enable_thinking，避免 OpenAI/Azure 报错。"""
+    if provider not in _THINKING_PROVIDERS or thinking_enabled():
+        return {}
+    return {"enable_thinking": False}
+
+
 def get_model_provider() -> str:
     """返回配置的 chat provider，缺省 azure。"""
     return (_env("MODEL_PROVIDER", "azure") or "azure").strip().lower()
 
 
-@lru_cache(maxsize=16)
-def _build_chat_model(provider: str, temperature: float, max_tokens: Optional[int] = None):
+@lru_cache(maxsize=32)
+def _build_chat_model(
+    provider: str,
+    temperature: float,
+    max_tokens: Optional[int] = None,
+    thinking: bool = False,
+):
     # max_tokens 只在显式指定时传，避免把 None 塞给不同 provider 的校验逻辑
     limit = {"max_tokens": max_tokens} if max_tokens else {}
 
@@ -81,11 +109,13 @@ def _build_chat_model(provider: str, temperature: float, max_tokens: Optional[in
             **limit,
         )
     if provider in CHAT_PROVIDERS:
+        extra = _thinking_extra_body(provider) if not thinking else {}
         return ChatOpenAI(
             model=_env("LLM_MODEL", "qwen-plus") or "qwen-plus",
             api_key=SecretStr(_env("LLM_API_KEY", "") or ""),
             base_url=_env("LLM_BASE_URL"),
             temperature=temperature,
+            **({"extra_body": extra} if extra else {}),
             **limit,
         )
     raise ValueError(
@@ -133,7 +163,9 @@ def create_chat_model(temperature: float = 0, max_tokens: Optional[int] = None):
         # 没配凭据就别去构造 SDK 客户端：直接给一个"会说话"的占位模型，
         # 保证 Agent 能构造、接口能返回可读提示，而不是 500。
         return UnconfiguredChatModel(temperature=temperature)
-    return _build_chat_model(get_model_provider(), temperature, max_tokens)
+    return _build_chat_model(
+        get_model_provider(), temperature, max_tokens, thinking_enabled()
+    )
 
 
 def create_embedding_model():

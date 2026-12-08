@@ -294,7 +294,7 @@ Delta Escort AI Agent/
 ├── config/                            # 常量枚举、时区、库配置、模型工厂、赛季日历
 ├── web/                               # 路由 + 6 个页面 + 静态样式
 ├── scripts/                           # setup.ps1 / smoke_test.ps1 / 数据复位
-├── tests/                             # 355 项离线测试
+├── tests/                             # 359 项离线测试
 ├── docs/                              # 设计说明、面试手册、代码精读、Postman、MCP
 ├── .github/workflows/                 # CI / Release / Deploy
 ├── data/                              # SQLite（gitignore）
@@ -351,6 +351,20 @@ PENDING ──dispatch──> DISPATCHED ──start──> ONGOING ──comple
 | 外挂代练 | 知识库与提示词统一拒绝，不提供任何脚本化代练 | 知识库「风险告知」分类 |
 
 ---
+
+## 性能
+
+端到端延迟（提交 → 回答完成，实测 4 类问题）：
+
+| 场景 | 耗时 |
+|---|---|
+| 咨询价格 | ~6.3s |
+| 约局（信息不全） | ~6.9s |
+| 闲聊问候 | ~3.1s |
+| 合规拒答 | ~3.2s |
+
+四个优化点：关思考链（60s→2s）、限制输出长度、工具终结规划（省一步模型调用）、
+启动预热重排模型。详见 [docs/设计说明.md](docs/设计说明.md) 第 16 节。
 
 ## 快速开始
 
@@ -409,7 +423,7 @@ powershell -ExecutionPolicy Bypass -File .\run.ps1
 > 36 个请求覆盖全部端点，说明见 [docs/postman/README.md](docs/postman/README.md)。
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest          # 355 项，全程离线
+.\.venv\Scripts\python.exe -m pytest          # 359 项，全程离线
 powershell -ExecutionPolicy Bypass -File .\scripts\smoke_test.ps1   # 起服务打真实接口
 ```
 
@@ -521,7 +535,7 @@ git commit -m "chore: 移除本地环境文件"
 
 | 工作流 | 触发 | 做什么 |
 |---|---|---|
-| `ci.yml` | push 到 main/develop、PR | **lint**（ruff 语法级）→ **test**（py3.11 + 3.12 双版本跑 355 项测试 + EDD 门禁）→ **smoke**（真起服务打 `/healthz`、首页、护航员、报价）→ **docker build**（只构建不推送） |
+| `ci.yml` | push 到 main/develop、PR | **lint**（ruff 语法级）→ **test**（py3.11 + 3.12 双版本跑 359 项测试 + EDD 门禁）→ **smoke**（真起服务打 `/healthz`、首页、护航员、报价）→ **docker build**（只构建不推送） |
 | `release.yml` | 打 `v*` tag、手动 | 构建镜像并推送到 **GHCR**，自动打 `v1.2.3` / `1.2` / `latest` 等标签 |
 | `deploy.yml` | 手动（workflow_dispatch） | SSH 到服务器 `pull` + `up -d`，再打一次 `/healthz` |
 

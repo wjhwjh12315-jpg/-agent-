@@ -117,23 +117,25 @@ class CrossEncoderReranker(Reranker):
     def _load(self):
         if self._model is not None:
             return self._model
+
+        cached = self._is_cached()
+        if cached:
+            # 关键：HF_HUB_OFFLINE 是 huggingface_hub **导入时**读取的常量，
+            # 必须在 import sentence_transformers 之前设。
+            # 只在构造参数上给 local_files_only 不够——sentence-transformers 自己会去
+            # HEAD `modules.json`，断网时重试 5 次、每次退避（实测首字被拖到 2 分钟）。
+            os.environ.setdefault("HF_HUB_OFFLINE", "1")
+            os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+        else:
+            # 没缓存要下载：给 HEAD / 下载各自短超时，别让网络抖动拖死请求线程
+            os.environ.setdefault("HF_HUB_ETAG_TIMEOUT", "5")
+            os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "30")
+
         # 延迟导入：没装 sentence-transformers 时不影响其它重排器
         from sentence_transformers import CrossEncoder  # type: ignore
 
-        if self._is_cached():
-            # 有缓存就用 local_files_only 加载。
-            # 注意：不能用 os.environ["HF_HUB_OFFLINE"]="1" —— huggingface_hub 在
-            # **导入时**就把这个开关读进常量了，运行期再设无效（踩过：仍然发 HEAD，
-            # 断网时重试 5 次、每次退避，首字延迟被拖到 7 分钟）。
-            try:
-                logger.info("加载重排模型（本地缓存，离线模式）：%s", self.model_name)
-                self._model = CrossEncoder(self.model_name, local_files_only=True)
-                return self._model
-            except Exception as exc:
-                logger.warning("本地缓存加载失败，改为联网拉取：%s", exc)
-
-        logger.info("加载重排模型（首次需下载）：%s", self.model_name)
-        self._model = CrossEncoder(self.model_name)
+        logger.info("加载重排模型（%s）：%s", "本地缓存" if cached else "首次下载", self.model_name)
+        self._model = CrossEncoder(self.model_name, local_files_only=cached)
         return self._model
 
     def rerank(self, query, candidates, top_n=None):

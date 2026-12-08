@@ -55,7 +55,7 @@ class OrderAgent:
         self.unrelated_callback = unrelated_callback
         self.state: Optional[SharedState] = None
 
-        self.llm = create_chat_model(temperature=0)
+        self.llm = create_chat_model(temperature=0, max_tokens=400)
         self.order_service = OrderService(db=db)
         self.escort_finder = EscortFinder(self.order_service.escort_service)
         self.message_builder = MessageBuilder()

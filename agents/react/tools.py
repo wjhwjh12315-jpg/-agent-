@@ -61,6 +61,9 @@ class ToolResult:
     text: str
     data: Dict[str, Any] = field(default_factory=dict)
     ok: bool = True
+    # 该工具的输出本身就是要给客户的话（带 [REPLY]），
+    # 规划器不需要再"复述"一遍——直接终结规划，省一次模型调用（约 3 秒）。
+    terminal: bool = False
 
 
 def strip_internal(text: str) -> str:
@@ -152,14 +155,14 @@ def build_default_registry(
         if not question:
             return ToolResult(text="缺少参数 question", ok=False)
         raw = await _collect(_consultant().consult_stream(question))
-        return ToolResult(text=raw, data={"question": question})
+        return ToolResult(text=raw, data={"question": question}, terminal=True)
 
     async def create_booking(args: Dict[str, Any]) -> ToolResult:
         request = str(args.get("request") or "").strip()
         if not request:
             return ToolResult(text="缺少参数 request", ok=False)
         raw = await _collect(_order().run_stream(request, category="order"))
-        return ToolResult(text=raw, data={"request": request})
+        return ToolResult(text=raw, data={"request": request}, terminal=bool(request))
 
     async def analyze_customer(args: Dict[str, Any]) -> ToolResult:
         customer_id = str(args.get("customer_id") or "").strip() or None

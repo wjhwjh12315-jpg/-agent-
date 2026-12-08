@@ -159,12 +159,14 @@ class BehaviorAction(str, Enum):
 # max_tokens**，实测 qwen3.7-plus 回答一句"双护多少钱"要烧 600~850 个 reasoning
 # token，再输出约 100 个 token 的正文。给 400 会变成"想完了没话可说"——
 # 接口 200、content 为空。所以这里按"思维链 + 正文"的总量给足余量。
-CONSULT_MAX_TOKENS = 1200
+CONSULT_MAX_TOKENS = 400
 
 # ReAct 调度台：最多想几步就收手。
 # 4 步覆盖"查画像 → 查规则 → 推进约局 → 收尾"这种典型组合；
 # 再多基本可以判定模型在打转，继续调只会烧钱。
 REACT_MAX_STEPS = 4
+# 规划器单步输出上限：Final Answer 面向客户不超过 120 字，400 足够
+REACT_MAX_TOKENS = 400
 
 # 回填给模型的 Observation 截断长度（完整内容仍会展示给客户，只是提示词里截短）
 REACT_OBSERVATION_MAX_CHARS = 800

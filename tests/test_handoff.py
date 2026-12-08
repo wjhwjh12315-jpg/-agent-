@@ -102,7 +102,7 @@ class StubConsultant:
 async def test_handoff_does_not_crash(monkeypatch, fake_llm):
     monkeypatch.setattr(
         "agents.task_classification_agent.create_chat_model",
-        lambda temperature=0: fake_llm("ok"),
+        lambda temperature=0, max_tokens=None, **_: fake_llm("ok"),
     )
     consultant = StubConsultant()
     agent = TaskClassificationAgent(order_agent=None, consultant_agent=consultant)
@@ -123,7 +123,7 @@ async def test_handoff_loop_is_bounded(monkeypatch, fake_llm):
     """双方互相踢皮球时，必须有兜底话术并且停下来。"""
     monkeypatch.setattr(
         "agents.task_classification_agent.create_chat_model",
-        lambda temperature=0: fake_llm("ok"),
+        lambda temperature=0, max_tokens=None, **_: fake_llm("ok"),
     )
     consultant = StubConsultant()
     agent = TaskClassificationAgent(order_agent=None, consultant_agent=consultant)
@@ -143,7 +143,7 @@ async def test_handoff_loop_is_bounded(monkeypatch, fake_llm):
 async def test_handoff_budget_resets_each_turn(monkeypatch, fake_llm):
     monkeypatch.setattr(
         "agents.task_classification_agent.create_chat_model",
-        lambda temperature=0: fake_llm("ok"),
+        lambda temperature=0, max_tokens=None, **_: fake_llm("ok"),
     )
     consultant = StubConsultant()
     agent = TaskClassificationAgent(order_agent=None, consultant_agent=consultant)
@@ -191,13 +191,13 @@ async def test_punt_from_consultant_lands_on_order_agent(seeded_db, monkeypatch,
         ensure_ascii=False,
     )
     monkeypatch.setattr(
-        "agents.order_agent.create_chat_model", lambda temperature=0: fake_llm(payload)
+        "agents.order_agent.create_chat_model", lambda temperature=0, max_tokens=None, **_: fake_llm(payload)
     )
     order_agent = OrderAgent(db=seeded_db)
 
     monkeypatch.setattr(
         "agents.task_classification_agent.create_chat_model",
-        lambda temperature=0: fake_llm("query"),
+        lambda temperature=0, max_tokens=None, **_: fake_llm("query"),
     )
     consultant = StubConsultant()
     agent = TaskClassificationAgent(order_agent=order_agent, consultant_agent=consultant)

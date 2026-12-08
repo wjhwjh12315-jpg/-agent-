@@ -143,7 +143,7 @@ async def test_greeting_then_business_question(monkeypatch, fake_llm):
 
     monkeypatch.setattr(
         "agents.task_classification_agent.create_chat_model",
-        lambda temperature=0: fake_llm("other", "query"),
+        lambda temperature=0, max_tokens=None, **_: fake_llm("other", "query"),
     )
     agent = TaskClassificationAgent(order_agent=None, consultant_agent=_StubConsultant())
 
