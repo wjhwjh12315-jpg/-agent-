@@ -15,16 +15,57 @@ from services.escort_service import EscortService
 def _disable_rerank(monkeypatch):
     """测试默认关掉 CrossEncoder 重排。
 
-    原因：装了 sentence-transformers 之后，`RAG_RERANK=auto` 会让每次检索都加载
-    并运行 1.1GB 的模型，测试从 40s 涨到 148s——**测试应该验证逻辑，不是模型质量**。
-    需要验证重排选择的用例，自己在用例里显式传 mode 或 monkeypatch 环境变量。
+    原因有两层：
+    1. 装了 sentence-transformers 后，`RAG_RERANK=auto` 会让每次检索都加载并运行
+       1.1GB 模型，测试从 40s 涨到 148s；
+    2. 更糟的是**模型没缓存时它会去下载**——断网环境直接卡死十几分钟（实测踩过）。
+
+    所以这里把「加载模型」这一步直接打成抛异常：`build_reranker` 本身就有降级，
+    于是 auto → 不重排、cross → 词法重排，行为确定且零网络。
+    需要验证重排逻辑的用例，自己构造 reranker 实例。
     """
+    from services.retrieval import rerank as rerank_module
     from services.retrieval.config import reset_retrieval_config
 
+    def _no_model(self, *args, **kwargs):
+        raise RuntimeError("tests: CrossEncoder disabled (offline)")
+
     monkeypatch.setenv("RAG_RERANK", "off")
+    monkeypatch.setattr(rerank_module.CrossEncoderReranker, "_load", _no_model, raising=False)
     reset_retrieval_config()
     yield
     reset_retrieval_config()
+
+
+@pytest.fixture(autouse=True)
+def _offline_models(monkeypatch):
+    """测试**必须离线**：即使本机 .env 配了 Key，也不许真的调模型接口。
+
+    为什么需要显式隔离：本地有 .env 时 `is_embedding_configured()` 为真，
+    知识库初始化会为每条知识真发一次 embedding 请求。断网或 Key 失效时
+    这些请求会走超时重试，整套测试从 2 分钟变成 10 分钟以上（曾实测卡死）。
+
+    做法：把「是否配置」统一置假（各模块在导入时就绑定了函数名，所以要逐个 patch），
+    并把 `embed_input` 打成抛 EmbeddingUnavailable —— 上层本来就有降级路径。
+    需要真实模型的用例自己在用例里 monkeypatch 覆盖（后应用的 patch 生效）。
+    """
+    from services.text_embedding import EmbeddingUnavailable
+
+    def _unavailable(*args, **kwargs):
+        raise EmbeddingUnavailable("tests run offline")
+
+    monkeypatch.setattr("config.model_provider.is_llm_configured", lambda: False, raising=False)
+    monkeypatch.setattr("config.model_provider.is_embedding_configured", lambda: False, raising=False)
+    monkeypatch.setattr("services.text_embedding.is_embedding_configured", lambda: False, raising=False)
+    monkeypatch.setattr("services.text_embedding.embed_input", _unavailable, raising=False)
+    # 注意：下面两个模块在**导入时**就绑定了 embed_input 这个名字，
+    # 只 patch services.text_embedding 影响不到它们（踩过一次，测试仍然走网络变慢）。
+    monkeypatch.setattr("services.knowledge_service.embed_input", _unavailable, raising=False)
+    monkeypatch.setattr("services.escort_similarity.embed_input", _unavailable, raising=False)
+    monkeypatch.setattr("services.knowledge_service.is_embedding_configured", lambda: False, raising=False)
+    monkeypatch.setattr("agents.customer_behavior_agent.is_llm_configured", lambda: False, raising=False)
+    monkeypatch.setattr("services.recommendation_service.is_llm_configured", lambda: False, raising=False)
+    monkeypatch.setattr("api.chat_handler.is_llm_configured", lambda: False, raising=False)
 
 
 @pytest.fixture()

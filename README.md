@@ -385,6 +385,15 @@ powershell -ExecutionPolicy Bypass -File .\run.ps1
 # 或双击 run.bat，换端口： .\run.ps1 -Port 8001
 ```
 
+> **`run.bat` 怎么用**：在资源管理器里双击即可（会自动 `cd` 到脚本目录并调 `run.ps1`）；
+> 也可以在终端里 `.\run.bat`，想换端口就 `.\run.bat 8001`（参数会原样透传）。
+> 它是纯 ASCII 文件——`cmd.exe` 按 OEM 代码页解析 `.bat`，写中文注释会导致整行被拆错、
+> 报「不是内部或外部命令」，所以这里刻意不放中文。
+>
+> **`.ps1` 必须带 UTF-8 BOM**：Windows PowerShell 5.1 读取无 BOM 的 UTF-8 脚本时按 ANSI(GBK)
+> 解析，中文注释会变乱码并触发语法错误（`run.ps1` 曾因此完全起不来）。
+> 这两条都有测试守着：`tests/test_script_encoding.py`。
+
 访问：
 
 - 约局台：http://127.0.0.1:8000

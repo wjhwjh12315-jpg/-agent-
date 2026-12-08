@@ -101,13 +101,38 @@ class CrossEncoderReranker(Reranker):
         self.model_name = model_name
         self._model = None
 
+    def _is_cached(self) -> bool:
+        """模型权重是否已经在本地缓存里。
+
+        有缓存就不要让 huggingface_hub 去 HEAD 检查版本——断网时那个请求会
+        重试 5 次、每次退避，实测能把一次检索卡成 7 分钟。
+        """
+        import os
+        from pathlib import Path
+
+        hf_home = os.getenv("HF_HOME") or str(Path.home() / ".cache" / "huggingface")
+        folder = self.model_name.replace("/", "--")
+        return (Path(hf_home) / "hub" / f"models--{folder}").exists()
+
     def _load(self):
         if self._model is not None:
             return self._model
         # 延迟导入：没装 sentence-transformers 时不影响其它重排器
         from sentence_transformers import CrossEncoder  # type: ignore
 
-        logger.info("加载重排模型：%s", self.model_name)
+        if self._is_cached():
+            # 有缓存就用 local_files_only 加载。
+            # 注意：不能用 os.environ["HF_HUB_OFFLINE"]="1" —— huggingface_hub 在
+            # **导入时**就把这个开关读进常量了，运行期再设无效（踩过：仍然发 HEAD，
+            # 断网时重试 5 次、每次退避，首字延迟被拖到 7 分钟）。
+            try:
+                logger.info("加载重排模型（本地缓存，离线模式）：%s", self.model_name)
+                self._model = CrossEncoder(self.model_name, local_files_only=True)
+                return self._model
+            except Exception as exc:
+                logger.warning("本地缓存加载失败，改为联网拉取：%s", exc)
+
+        logger.info("加载重排模型（首次需下载）：%s", self.model_name)
         self._model = CrossEncoder(self.model_name)
         return self._model
 

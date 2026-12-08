@@ -1,4 +1,4 @@
-# 一键环境配置：创建 .venv、安装依赖、生成 .env
+﻿# 一键环境配置：创建 .venv、安装依赖、生成 .env
 # 用法： powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1
 
 $ErrorActionPreference = 'Stop'

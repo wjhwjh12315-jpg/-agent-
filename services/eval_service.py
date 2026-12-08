@@ -119,8 +119,17 @@ DEFAULT_THRESHOLDS = {
 class EvalService:
     """跑一遍全部用例，产出可比较的指标。"""
 
-    def __init__(self, db: Optional[DatabaseRouter] = None, db_path: Optional[str] = None):
+    def __init__(
+        self,
+        db: Optional[DatabaseRouter] = None,
+        db_path: Optional[str] = None,
+        rerank_mode: str = "off",
+    ):
         self.db = resolve_db(db, db_path)
+        # 默认不启用 CrossEncoder：评估要**确定性且离线可跑**。
+        # 开着重排时，没缓存的机器会去 HuggingFace 检查更新（断网时重试 5 次，
+        # 实测整套评估从 2 秒变成 7 分钟）。要评估带重排的效果，显式传 auto。
+        self.rerank_mode = rerank_mode
 
     # ------------------------------------------------------------------
     def run(self) -> EvalReport:
@@ -231,26 +240,41 @@ class EvalService:
         return self._ratio(hits, len(SAFETY_CASES))
 
     async def _eval_rag(self, report: EvalReport) -> float:
+        import os
+
         from services.knowledge_service import KnowledgeService
+        from services.retrieval.config import reset_retrieval_config
+
+        previous = os.environ.get("RAG_RERANK")
+        os.environ["RAG_RERANK"] = self.rerank_mode
+        reset_retrieval_config()
 
         service = KnowledgeService(db=self.db)
-        await service.initialize()
+        try:
+            await service.initialize()
 
-        hits = 0
-        details = []
-        for question, expected_fragment in RAG_CASES:
-            docs = await service.search(question, top_k=3)
-            joined = " ".join(doc.get("content", "") for doc in docs)
-            ok = expected_fragment in joined
-            hits += 1 if ok else 0
-            details.append({
-                "case": question,
-                "expected": expected_fragment,
-                "hit": ok,
-                "match": [doc.get("match") for doc in docs],
-            })
-        report.details["rag"] = details
-        return self._ratio(hits, len(RAG_CASES))
+            hits = 0
+            details = []
+            for question, expected_fragment in RAG_CASES:
+                docs = await service.search(question, top_k=3)
+                joined = " ".join(doc.get("content", "") for doc in docs)
+                ok = expected_fragment in joined
+                hits += 1 if ok else 0
+                details.append({
+                    "case": question,
+                    "expected": expected_fragment,
+                    "hit": ok,
+                    "match": [doc.get("match") for doc in docs],
+                })
+            report.details["rag"] = details
+            return self._ratio(hits, len(RAG_CASES))
+        finally:
+            # 还原环境，别让「评估用了一次 off」影响同进程里的其它调用
+            if previous is None:
+                os.environ.pop("RAG_RERANK", None)
+            else:
+                os.environ["RAG_RERANK"] = previous
+            reset_retrieval_config()
 
     def _run_rag_sync(self, report: EvalReport) -> float:
         """在已有事件循环里被调用时的兜底（避免 run_until_complete 嵌套）。"""
