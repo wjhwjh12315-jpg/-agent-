@@ -11,12 +11,11 @@ def _parser() -> InputParser:
 def test_plain_json():
     parser = _parser()
     data = parser.parse_data(
-        '{"intent":"order","mode":"烽火地带","rounds":3,"start_time":"2026-11-20 21:00"}'
+        '{"intent":"order","mode":"烽火地带","start_time":"2026-11-20 21:00"}'
     )
     assert data["_parse_failed"] is False
     assert data["intent"] == "order"
     assert data["mode"] == "烽火地带"
-    assert data["rounds"] == 3
     assert data["start_time"] is not None
 
 
@@ -65,11 +64,10 @@ def test_package_alias_normalization():
     assert parser.parse_data('{"package":"冲段"}')["package"] == "排位冲段"
 
 
-def test_chinese_number_rounds():
-    parser = _parser()
-    assert parser.parse_data('{"rounds":"三局"}')["rounds"] == 3
-    assert parser.parse_data('{"rounds":5}')["rounds"] == 5
-
+def test_rounds_is_no_longer_collected():
+    """局数已从计价维度移除，解析结果里不该再有这个字段。"""
+    data = _parser().parse_data('{"rounds": 3}')
+    assert "rounds" not in data
 
 def test_unknown_fields_become_none():
     parser = _parser()

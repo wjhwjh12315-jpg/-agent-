@@ -98,13 +98,14 @@ def test_out_of_table_target_is_flagged(service):
 # ---------------------------------------------------------------------------
 # 全面战场仍按局
 # ---------------------------------------------------------------------------
-def test_rank_mode_prices_by_rounds(service):
-    q = service.quote(package="排位冲段", rounds=3, escort_count=1, mode="全面战场")
-    assert q.total == pytest.approx(22 * 3)
-    assert q.factors["pricing"] == "by_rounds"
+def test_rank_mode_requires_manual_quote(service):
+    """全面战场不再按局计价：不给数字，转人工。"""
+    q = service.quote(package="排位冲段", escort_count=1, mode="全面战场")
 
-    double = service.quote(package="排位冲段", rounds=3, escort_count=2, mode="全面战场")
-    assert double.total > q.total
+    assert q.quotable is False
+    assert q.total == 0.0
+    assert q.factors["pricing"] == "manual"
+    assert any("人工" in note for note in q.notes)
 
 
 # ---------------------------------------------------------------------------

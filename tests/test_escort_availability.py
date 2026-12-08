@@ -58,8 +58,7 @@ def test_overlapping_orders_share_the_car(seeded_db):
             customer_id="c1",
             mode="烽火地带",
             package="新手带飞",
-            rounds=3,
-            start_time=start,
+                    start_time=start,
             escort_name="疾风",
             slots=2,
         )
@@ -85,8 +84,7 @@ def test_release_frees_slots(seeded_db):
             customer_id="c1",
             mode="烽火地带",
             package="新手带飞",
-            rounds=3,
-            start_time=start,
+                    start_time=start,
             escort_name="疾风",
             slots=3,          # 一次占满
         )

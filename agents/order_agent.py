@@ -38,8 +38,7 @@ class OrderAgent:
         "tier_option": "具体档位",
         "platform": "手游还是 PC",
         "target_w": "保底收益",
-        "rounds": "局数",
-        "escort_preference": "护航员偏好",
+            "escort_preference": "护航员偏好",
         "map_name": "地图",
     }
 
@@ -72,7 +71,7 @@ class OrderAgent:
     # ------------------------------------------------------------------
     # 只有这些字段代表"客户真的说了点什么"；slots=1、ask_counts={} 之类是默认值
     _DRAFT_EVIDENCE_FIELDS = (
-        "mode", "package", "map_name", "rounds", "target_w", "platform",
+        "mode", "package", "map_name", "target_w", "platform",
         "tier_choice", "start_time", "escort_name", "gender", "escort_count",
         "remark", "customer_age",
     )
@@ -224,7 +223,7 @@ class OrderAgent:
             yield "[THOUGHT][约局机器人]客户要调整，先撤掉摘要。"
             yield (
                 "[REPLY][约局机器人]好的，要改哪一项？"
-                "模式、时间、局数、套餐、护航员都能调，直接说就行。"
+                "模式、时间、保底收益、套餐、护航员都能调，直接说就行。"
             )
             return
 
@@ -259,7 +258,7 @@ class OrderAgent:
         return any(
             data.get(key)
             for key in (
-                "mode", "start_time", "rounds", "package", "escort_name",
+                "mode", "start_time", "package", "escort_name",
                 "map_name", "gender", "escort_count", "platform", "target_w",
             )
         )
@@ -272,14 +271,14 @@ class OrderAgent:
     def _has_any_draft_field(self) -> bool:
         return any(
             self.draft.get(key)
-            for key in ("mode", "start_time", "rounds", "escort_name", "map_name", "package")
+            for key in ("mode", "start_time", "escort_name", "map_name", "package")
         )
 
     def _is_bare_ack(self, data: Dict[str, Any]) -> bool:
         """判断是不是"可以/好的/谢谢"这类纯应答，而不是新的约局需求。"""
         if data.get("intent") not in {"confirm", "unknown", None}:
             return False
-        for key in ("mode", "start_time", "rounds", "escort_name", "map_name"):
+        for key in ("mode", "start_time", "escort_name", "map_name"):
             if data.get(key):
                 return False
         return True
@@ -292,8 +291,6 @@ class OrderAgent:
             parts.append(self.draft["package"])
         if self.draft.get("map_name"):
             parts.append(self.draft["map_name"])
-        if self.draft.get("rounds"):
-            parts.append(f"{self.draft['rounds']}局")
         if self.draft.get("start_time"):
             from config.time_config import time_config
 
@@ -312,7 +309,6 @@ class OrderAgent:
         quote = self.order_service.quote_service.quote(
             mode=self.draft["mode"],
             package=self.draft.get("package"),
-            rounds=self.draft.get("rounds") or 3,
             slots=self.draft.get("slots") or 1,
         )
         return quote.to_snapshot()

@@ -156,12 +156,17 @@ class EscortFinder:
     # ------------------------------------------------------------------
     @staticmethod
     def _duration(draft: Dict[str, Any]) -> int:
-        """本单需要占用的档期时长（分钟）。"""
-        package = draft.get("package") or ""
-        if package == PackageType.RANK_UP.value:
-            return 25 * max(1, int(draft.get("rounds") or 3))
+        """本单需要占用的档期时长（分钟）。
+
+        统一按保底收益估算，不再有「几局 × 每局时长」这条路径——
+        全面战场转人工报价，时长由客服确认。
+        """
         from services.price_table import estimate_duration_minutes
 
+        package = draft.get("package") or ""
+        if package == PackageType.RANK_UP.value:
+            # 人工报价单先按最小可排时长占位，客服确认后再调
+            return 60
         return estimate_duration_minutes(draft.get("target_w") or 1000, package)
 
     def _available(

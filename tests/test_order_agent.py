@@ -29,8 +29,7 @@ def _payload(**overrides) -> str:
         "platform": "手游",
         "target_w": 1000,
         "map_name": "未知",
-        "rounds": 3,
-        "start_time": time_config.format_datetime(_tomorrow_at(20)),
+                "start_time": time_config.format_datetime(_tomorrow_at(20)),
         "escort_name": "小满",
         "gender": "未知",
         "escort_count": 1,
@@ -52,7 +51,7 @@ def _confirm_payload() -> str:
     return _payload(
         intent="confirm",
         confirmation="yes",
-        mode="未知", package="未知", rounds="未知", escort_count="未知", start_time="未知",
+        mode="未知", package="未知", escort_count="未知", start_time="未知",
         map_name="未知", escort_name="未知",
     )
 
@@ -75,7 +74,7 @@ async def _place(agent: OrderAgent, text: str, confirm: str = "可以") -> str:
         return first
     _set_parser(agent, _confirm_payload() if confirm == "可以" else _payload(
         intent="confirm", confirmation="no",
-        mode="未知", package="未知", rounds="未知", escort_count="未知", start_time="未知",
+        mode="未知", package="未知", escort_count="未知", start_time="未知",
         map_name="未知", escort_name="未知",
     ))
     second = await _run(agent, confirm)
@@ -100,7 +99,7 @@ def make_agent(seeded_db):
 @pytest.mark.asyncio
 async def test_asks_mode_first(make_agent, monkeypatch, seeded_db):
     agent = make_agent(
-        _payload(mode="未知", start_time="未知", rounds="未知", package="未知", escort_name="未知"),
+        _payload(mode="未知", start_time="未知", package="未知", escort_name="未知"),
         monkeypatch,
     )
     reply = await _run(agent, "我想约个护航")
@@ -112,7 +111,7 @@ async def test_asks_mode_first(make_agent, monkeypatch, seeded_db):
 @pytest.mark.asyncio
 async def test_asks_time_after_mode(make_agent, monkeypatch):
     agent = make_agent(
-        _payload(start_time="未知", rounds="未知", package="未知", escort_name="未知"),
+        _payload(start_time="未知", package="未知", escort_name="未知"),
         monkeypatch,
     )
     reply = await _run(agent, "烽火地带")
@@ -233,7 +232,7 @@ async def test_minor_blocked_at_confirm(make_agent, monkeypatch, seeded_db):
 @pytest.mark.asyncio
 async def test_defaults_are_disclosed_in_preview(make_agent, monkeypatch):
     """客户一直不答局数/套餐时用默认值，但必须在摘要里标出来。"""
-    agent = make_agent(_payload(rounds="未知", package="未知", escort_name="小满"), monkeypatch)
+    agent = make_agent(_payload(package="未知", escort_name="小满"), monkeypatch)
 
     reply = await _run(agent, "明天晚上八点，烽火地带")
     # 第一次问局数；再问一次套餐；第三次仍不答 → 回落默认并在摘要标注
@@ -293,7 +292,7 @@ async def test_escort_swap_is_disclosed(make_agent, monkeypatch, seeded_db):
     occupied = service.create_order(
         OrderRequest(
             customer_id="other", mode="烽火地带", package="新手带飞",
-            rounds=3, start_time=start, escort_name="疾风", slots=3,
+            start_time=start, escort_name="疾风", slots=3,
         )
     )
     assert occupied.ok, occupied.message

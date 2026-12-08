@@ -42,8 +42,7 @@ async def quote(req: QuoteRequest):
             escort_count=req.escort_count,
             slots=req.slots,
             mode=req.mode,
-            rounds=req.rounds,
-        )
+                )
         return DataResponse(
             message="报价完成",
             data={"snapshot": result.to_snapshot(), "explain": result.explain()},
@@ -68,8 +67,7 @@ async def create_order(req: OrderCreateRequest):
         mode=req.mode,
         package=req.package,
         map_name=req.map_name,
-        rounds=req.rounds,
-        target_w=req.target_w,
+            target_w=req.target_w,
         platform=req.platform,
         start_time=start_time,
         escort_id=req.escort_id,
@@ -165,7 +163,7 @@ async def aftersale(order_id: int):
 
 @router.post("/aftersale/resolve", response_model=DataResponse, summary="售后结案")
 async def resolve_aftersale(req: CompensateRequest):
-    return _wrap(_service().resolve_aftersale(req.order_id, req.compensate_rounds))
+    return _wrap(_service().resolve_aftersale(req.order_id, req.compensate_amount))
 
 
 # ---------------------------------------------------------------------------

@@ -10,7 +10,7 @@ from config.time_config import time_config
 
 _ORDER_UPDATABLE = {
     "escort_id", "escort_ids", "escort_names", "escort_count",
-    "mode", "package", "map_name", "rounds", "target_w", "platform", "slots",
+    "mode", "package", "map_name", "target_w", "platform", "slots",
     "start_time", "end_time", "quote_snapshot", "total_amount",
     "deposit_status", "status", "remark",
 }
@@ -114,7 +114,6 @@ class OrderRepository(BaseOrderRepository):
             "mode": order.mode,
             "package": order.package,
             "map_name": order.map_name,
-            "rounds": order.rounds,
             "target_w": order.target_w,
             "platform": order.platform,
             "slots": order.slots,

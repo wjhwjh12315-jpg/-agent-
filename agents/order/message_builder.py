@@ -12,7 +12,6 @@ from config.time_config import time_config
 MISSING_PROMPTS = {
     "mode": "你是打烽火地带还是全面战场？",
     "start_time": "想几点开打？说个大概时间就行，比如「今晚九点」。",
-    "rounds": "打算打几局？烽火地带一局大约 30 分钟。",
     "map": "有想打的地图吗？没有的话我按你选的模式安排。",
 }
 
@@ -38,7 +37,6 @@ SLOT_PROMPTS = {
         "价目表是按保底档位定价的，报得越准我算得越准。"
     ),
     "tier_option": "具体要哪一种？",
-    "rounds": "打算打几局？全面战场按局计价。",
     "escort_preference": (
         "有想点的护航员吗？想指定男女也可以，比如「要个女护航员」。\n"
         "没有的话我按你的模式和地图挑。"
@@ -123,9 +121,7 @@ class MessageBuilder:
         lines.append(f"· 套餐：{package}{package_note}")
 
         if draft.get("package") == PackageType.RANK_UP.value:
-            rounds = draft.get("rounds") or 3
-            rounds_note = "（你没说，先按 3 局算）" if draft.get("rounds_defaulted") else ""
-            lines.append(f"· 局数：{rounds} 局{rounds_note}")
+            lines.append("· 报价：全面战场没有哈夫币产出，需人工给方案（客服会联系你）")
         else:
             target_w = draft.get("target_w") or 1000
             w_note = "（你没说，先按 1000W 算）" if draft.get("target_w_defaulted") else ""
@@ -169,7 +165,7 @@ class MessageBuilder:
         return "还差两个信息：" + " ".join(questions)
 
     def parse_failed(self) -> str:
-        return "我没太听明白，能再说具体点吗？比如「今晚九点，烽火地带，打三局，保底」。"
+        return "我没太听明白，能再说具体点吗？比如「今晚九点，烽火地带，保底 1000W」。"
 
     # ------------------------------------------------------------------
     # 下单结果
@@ -181,7 +177,7 @@ class MessageBuilder:
         return (
             f"单号 {order['order_no']}，"
             f"{time_config.format_datetime(order['start_time'])} 开局，"
-            f"{order.get('rounds')} 局。"
+            f"保底 {order.get('target_w') or 0:g}W。"
         )
 
     def need_alternative(self, finder_result: Dict[str, Any]) -> str:
@@ -227,7 +223,7 @@ class MessageBuilder:
         """
         if order:
             if order.get("package") == PackageType.RANK_UP.value:
-                content = f"{order.get('rounds')} 局"
+                content = f"保底 {order.get('target_w') or 0:g}W"
             else:
                 content = (
                     f"保底 {order.get('target_w') or 0:g}W"
@@ -241,7 +237,7 @@ class MessageBuilder:
             )
         return (
             "好的。要约局的话直接把模式和时间告诉我，"
-            "比如「今晚九点，烽火地带，三局」。"
+            "比如「今晚九点，烽火地带，保底 1000W」。"
         )
 
     # ------------------------------------------------------------------
@@ -255,7 +251,7 @@ class MessageBuilder:
         return (
             f"查到了：单号 {order['order_no']}，状态「{status_label}」，"
             f"{time_config.format_datetime(order['start_time'])} 开局，"
-            f"{order.get('rounds')} 局，金额 {order.get('total_amount'):.2f} 元。"
+            f"保底 {order.get('target_w') or 0:g}W，金额 {order.get('total_amount'):.2f} 元。"
         )
 
     def aftersale_guidance(self, order: Dict[str, Any]) -> str:
@@ -269,11 +265,11 @@ class MessageBuilder:
                 return "还没开局，改时间免费。把新时间告诉我，我直接帮你挪档期。"
             return "离开局不足 2 小时了，改约会收一点手续费。要改的话我先帮你确认能不能挪。"
         if status == "ongoing":
-            return "已经开局了，改不了时间。如果是护航员迟到或掉线，告诉我具体情况，我按规则给你补局。"
+            return "已经开局了，改不了时间。如果是护航员迟到或掉线，告诉我具体情况，我按规则给你补偿。"
         if status == "completed":
             return "这单已经完成。如果对局结果有异议（比如没达到约定），告诉我，我走售后核实对局记录。"
         if status == "aftersale":
-            return "这单正在售后处理中，客服核实完对局记录后会联系你，补局优先于退款。"
+            return "这单正在售后处理中，客服核实完对局记录后会联系你，补偿优先于退款。"
         return "这单已取消。要重新约一局吗？"
 
     # ------------------------------------------------------------------
@@ -282,7 +278,7 @@ class MessageBuilder:
     def greeting(self) -> str:
         return (
             "这里是护航工作室。你可以直接说需求，比如：\n"
-            "「今晚九点，烽火地带，保底三局」\n"
-            "「全面战场冲段，五局，找个稳一点的」\n"
+            "「今晚九点，烽火地带，保底 1000W」\n"
+            "「烽火地带清图，找个稳一点的」\n"
             "套餐、价格、能不能退，也都可以问。"
         )

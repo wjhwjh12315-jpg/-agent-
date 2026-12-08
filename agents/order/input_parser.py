@@ -70,7 +70,6 @@ _PROMPT = """你是《三角洲行动》护航工作室的约局信息抽取器�
   "platform": "手游 或 PC，客户端类型；没提写 未知",
   "target_w": "保底收益目标，单位万哈夫币，只填数字：'1000W'/'一千万'→1000，'2000万'→2000，'1亿'→10000；没提写 未知",
   "map_name": "地图名，没提就写未知",
-  "rounds": "局数，整数；说'三局'也要转成 3；没提写 未知",
   "start_time": "YYYY-MM-DD HH:MM 格式；'今晚九点'→今天21:00，'明天下午三点'→明天15:00；没提写 未知",
   "escort_name": "客户点名的护航员，没提写 未知",
   "gender": "客户指定的护航员性别：男 / 女 / 未知（说'要女的''找个男打手'才填）",
@@ -192,7 +191,6 @@ class InputParser:
         data["map_name"] = self._norm_text(payload.get("map_name"))
         data["platform"] = self._norm_platform(payload.get("platform"))
         data["target_w"] = self._norm_target_w(payload.get("target_w"))
-        data["rounds"] = self._norm_int(payload.get("rounds"))
         data["start_time"] = self._norm_time(payload.get("start_time"))
         data["start_time_raw"] = self._norm_text(payload.get("start_time"))
         data["escort_name"] = self._norm_text(payload.get("escort_name"))

@@ -77,8 +77,6 @@ class OrderRequest:
     mode: str = "烽火地带"
     package: Optional[str] = None
     map_name: Optional[str] = None
-    rounds: int = 3
-    # 烽火地带按保底收益（万哈夫币）计价；全面战场看 rounds
     target_w: Optional[float] = None   # 固定档套餐可不填，由报价决定
     platform: str = "手游"
     start_time: Optional[datetime] = None
@@ -178,11 +176,20 @@ class OrderService:
             escort_count=len(escorts) or 1,
             slots=req.slots,
             mode=req.mode,
-            rounds=req.rounds,
         )
 
         # 报价可能替固定档套餐定下保底 W，回填给后续链路
         req.target_w = quote.target_w or 0
+
+        # 全面战场没有哈夫币产出，不做自助报价：转人工，别让客户对着 0 元下单
+        if not quote.quotable:
+            return CreateResult(
+                ok=False,
+                message=(
+                    "全面战场（排位冲段）不做自助报价：这个玩法没有哈夫币产出，"
+                    "按局定价也没有行情依据。请让客服确认段位目标和时长后人工给方案。"
+                ),
+            )
 
         # 4. 合规校验（硬门槛，代码层拦截）
         guard_result = self.guard.check_order(
@@ -250,7 +257,6 @@ class OrderService:
             mode=req.mode,
             package=req.package,
             map_name=req.map_name,
-            rounds=req.rounds,
             target_w=req.target_w,
             platform=req.platform,
             slots=max(1, req.slots),
@@ -348,16 +354,16 @@ class OrderService:
     def mark_aftersale(self, order_id: int) -> Dict[str, Any]:
         return self.transition(order_id, OrderStatus.AFTERSALE.value)
 
-    def resolve_aftersale(self, order_id: int, compensate_rounds: int = 0) -> Dict[str, Any]:
+    def resolve_aftersale(self, order_id: int, compensate_amount: float = 0.0) -> Dict[str, Any]:
         """售后处置：补局或结案。"""
         order = self.repo.get_order(order_id)
         if not order:
             return {"ok": False, "message": "订单不存在"}
-        if compensate_rounds > 0:
+        if compensate_amount > 0:
             self.repo.update_order(
                 order_id,
-                rounds=(order.get("rounds") or 0) + compensate_rounds,
-                remark=f"{order.get('remark') or ''}\n售后补局 {compensate_rounds} 局".strip(),
+                total_amount=max(0.0, float(order.get("total_amount") or 0) - compensate_amount),
+                remark=f"{order.get('remark') or ''}\n售后补偿 {compensate_amount:.2f} 元".strip(),
             )
         return self.transition(order_id, OrderStatus.COMPLETED.value)
 
@@ -504,7 +510,8 @@ class OrderService:
                 req.start_time, int(req.duration_minutes)
             )
         if req.package == PackageType.RANK_UP.value:
-            minutes = 25 * max(1, int(req.rounds or 3))
+            # 排位冲段转人工报价：时长由客服确认，这里先按最小可排时长占位
+            minutes = 60
         else:
             minutes = self.escort_service.duration_minutes(
                 req.target_w or 1000, req.package or PackageType.NEW_CUSTOMER.value
@@ -546,7 +553,7 @@ class OrderService:
         if adjusted:
             lines.append("按「立刻开打」安排，开局时间顺延到最快可接的档位：")
         if order.get("package") == PackageType.RANK_UP.value:
-            content = f"{order['mode']} {order.get('package') or ''} {order['rounds']} 局"
+            content = f"{order['mode']} {order.get('package') or ''} 保底 {order.get('target_w') or 0:g}W"
         else:
             content = (
                 f"{order['mode']} {order.get('package') or ''} "
@@ -569,7 +576,7 @@ class OrderService:
             lines.append(
                 f"提示：这单预计打到 "
                 f"{time_config.format_datetime(order['end_time'], '%H:%M')}，"
-                "已经超出常规接单时段，可能打不满，建议减少局数或改约白天。"
+                "已经超出常规接单时段，可能打不满，建议改约白天。"
             )
         return "\n".join(lines)
 

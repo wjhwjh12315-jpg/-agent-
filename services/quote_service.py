@@ -24,14 +24,13 @@ from .price_table import (
     PLATFORMS,
     SINGLE_ESCORT_RATE,
     default_tier,
-    estimate_rounds,
     requires_target_w,
     resolve_tier,
 )
 
 EXTRA_SEAT_DISCOUNT_RATE = 0.05   # 车队第 2 位老板起，每位 -5%
 
-# 全面战场（无哈夫币产出）仍按局计价
+# 全面战场（无哈夫币产出）不做自助报价
 RANK_UNIT_PRICE = 22.0
 
 QUOTE_VERSION = "v3"
@@ -61,7 +60,8 @@ class Quote:
     platform: str = "手游"
     escort_count: int = 1
     tier_label: str = ""
-    rounds_estimate: int = 1
+    # 能否自助下单：全面战场（无哈夫币产出）不做自助报价，需人工给方案
+    quotable: bool = True
     currency: str = "CNY"
     notes: List[str] = field(default_factory=list)
     factors: Dict[str, Any] = field(default_factory=dict)
@@ -75,7 +75,6 @@ class Quote:
             "platform": self.platform,
             "escort_count": self.escort_count,
             "tier_label": self.tier_label,
-            "rounds_estimate": self.rounds_estimate,
             "subtotal": round(self.subtotal, 2),
             "total": round(self.total, 2),
             "items": [item.to_dict() for item in self.items],
@@ -109,23 +108,16 @@ class QuoteService:
         escort_count: int = 1,
         slots: int = 1,
         mode: Optional[str] = None,
-        rounds: Optional[int] = None,
     ) -> Quote:
         """报价。
 
         * 烽火地带：按**保底收益 `target_w`（万哈夫币）**查价目表档位
-        * 全面战场：没有哈夫币产出，按局数 `rounds` 计价
+        * 全面战场：没有哈夫币产出，**不做自助报价**（需人工给方案）
 
         两者都会输出逐项明细并写入快照，保证可回放。
         """
         if package == PackageType.RANK_UP.value:
-            return self._quote_by_rounds(
-                rounds=rounds or 3,
-                escort_count=escort_count,
-                slots=slots,
-                mode=mode,
-                platform=platform,
-            )
+            return self._manual_quote(package=package, mode=mode, platform=platform)
         return self._quote_by_w(
             package=package,
             target_w=target_w,
@@ -215,7 +207,6 @@ class QuoteService:
             platform=platform,
             escort_count=escort_count,
             tier_label=tier.label,
-            rounds_estimate=estimate_rounds(target_w, package),
             notes=notes,
             factors={
                 "package": package,
@@ -232,66 +223,36 @@ class QuoteService:
             },
         )
 
-    def _quote_by_rounds(
+    def _manual_quote(
         self,
         *,
-        rounds: int,
-        escort_count: int,
-        slots: int,
+        package: str,
         mode: Optional[str],
         platform: str,
     ) -> Quote:
-        """全面战场：按局计价（该玩法没有哈夫币产出）。"""
-        rounds = max(1, int(rounds or 1))
-        slots = max(1, int(slots or 1))
-        escort_count = 1 if int(escort_count or 1) <= 1 else 2
+        """全面战场：转人工报价。
 
-        base = RANK_UNIT_PRICE * rounds
-        items = [
-            QuoteItem(
-                label=f"按局计价：排位冲段 {rounds} 局 × {RANK_UNIT_PRICE:.0f} 元",
-                amount=base,
-                kind="base",
-            )
-        ]
-        subtotal = base
-
-        if escort_count == 2:
-            fee = base * SINGLE_ESCORT_RATE
-            items.append(
-                QuoteItem(
-                    label=f"双护（第二位按 {int(SINGLE_ESCORT_RATE * 100)}%）", amount=fee
-                )
-            )
-            subtotal += fee
-
-        if slots > 1:
-            seat = -subtotal * EXTRA_SEAT_DISCOUNT_RATE * (slots - 1)
-            items.append(
-                QuoteItem(label=f"车队拼车优惠（{slots} 位老板）", amount=seat, kind="discount")
-            )
-            subtotal += seat
-
+        该玩法没有哈夫币产出，无法用"保底收益"定价；按局计价又没有行情依据。
+        所以不编数字：返回 quotable=False，由客服按段位目标人工给方案。
+        """
         return Quote(
-            items=items,
-            subtotal=round(base, 2),
-            total=max(0.0, round(subtotal, 2)),
-            package=PackageType.RANK_UP.value,
-            target_w=0.0,
-            platform=platform if platform in PLATFORMS else "手游",
-            escort_count=escort_count,
-            tier_label=f"排位冲段 {rounds} 局",
-            rounds_estimate=rounds,
-            notes=["全面战场没有哈夫币产出，按局计价"],
+            items=[],
+            subtotal=0.0,
+            total=0.0,
+            package=package,
+            platform=platform,
+            quotable=False,
+            tier_label="人工报价",
+            notes=[
+                "全面战场没有哈夫币产出，无法按保底收益报价",
+                "请客服确认段位目标与时长后人工给方案",
+                "不承诺具体段位提升幅度，「包上分」的说法不作数",
+            ],
             factors={
-                "package": PackageType.RANK_UP.value,
-                "rounds": rounds,
-                "platform": platform,
-                "escort_count": escort_count,
-                "slots": slots,
+                "package": package,
                 "mode": mode or "",
-                "pricing": "by_rounds",
-                "unit_price": RANK_UNIT_PRICE,
+                "pricing": "manual",
+                "quotable": False,
             },
         )
 
@@ -305,5 +266,4 @@ class QuoteService:
             escort_count=factors.get("escort_count") or snapshot.get("escort_count") or 1,
             slots=factors.get("slots", 1),
             mode=factors.get("mode"),
-            rounds=factors.get("rounds"),
         )

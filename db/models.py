@@ -6,7 +6,7 @@
    `escort_names` 冗余存名字，保证历史订单可读。
 2. 护航员是一车多座的：同一时段允许重叠，只要「已占席位 + 本单席位」
    不超过 `concurrent_limit`。可用性是**时段 × 席位**双维，不是简单的不重叠。
-3. 烽火地带按保底收益（`target_w`）计价，全面战场按局（`rounds`）计价。
+3. 烽火地带按保底收益（`target_w`）计价；全面战场不支持自助报价（人工给方案）。
 4. 时间统一用北京时间 naive 值落库，读出来再还原成带时区。
 """
 
@@ -115,7 +115,7 @@ class Order(Base):
     mode = Column(String, nullable=False)                 # 烽火地带 / 全面战场
     package = Column(String, nullable=True)               # 套餐类型
     map_name = Column(String, nullable=True)
-    rounds = Column(Integer, default=3)                   # 预计局数（全面战场按此计价）
+    rounds = Column(Integer, default=0)                   # 已废弃：不再按局计价，保留列以兼容老数据
     target_w = Column(Float, default=1000.0)              # 保底收益目标（万哈夫币）
     platform = Column(String, default="手游")              # 手游 / PC
     slots = Column(Integer, default=1)                    # 本单占几个席位

@@ -268,8 +268,3 @@ def estimate_duration_minutes(target_w: float, package: str) -> int:
     return max(MIN_DURATION_MINUTES, min(raw, MAX_DURATION_MINUTES))
 
 
-def estimate_rounds(target_w: float, package: str) -> int:
-    """粗略折算局数，仅用于展示（例如"预计 3 局左右"）。"""
-    if package == "单局赌约单":
-        return 1
-    return max(1, math.ceil(max(target_w, 1) / 300))

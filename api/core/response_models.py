@@ -49,13 +49,12 @@ class ClassifyResponse(BaseModel):
 # 订单
 # ---------------------------------------------------------------------------
 class QuoteRequest(BaseModel):
-    """按保底收益报价（全面战场则用 rounds）。"""
+    """按保底收益报价（全面战场转人工，不做自助报价）。"""
 
     package: str = "新客特惠累计单"
     target_w: Optional[float] = None  # 保底收益目标；固定档套餐可不传
     platform: str = "手游"           # 手游 / PC
     escort_count: int = 1           # 1=单护 2=双护
-    rounds: int = 3                 # 仅排位冲段使用
     mode: Optional[str] = None
     slots: int = 1
 
@@ -65,7 +64,6 @@ class OrderCreateRequest(BaseModel):
     mode: str
     package: Optional[str] = None
     map_name: Optional[str] = None
-    rounds: int = 3
     target_w: Optional[float] = None
     platform: str = "手游"
     start_time: str  # "YYYY-MM-DD HH:MM"
@@ -93,7 +91,7 @@ class OrderActionRequest(BaseModel):
 
 class CompensateRequest(BaseModel):
     order_id: int
-    compensate_rounds: int = 1
+    compensate_amount: float = 0.0
 
 
 # ---------------------------------------------------------------------------

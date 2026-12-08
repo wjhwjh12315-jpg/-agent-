@@ -31,7 +31,7 @@
   <div class="page-head">
     <div>
       <h1>约局台</h1>
-      <div class="sub">说清模式、时间和局数，客服直接报价、查档期、落单</div>
+      <div class="sub">说清模式、时间和保底收益，客服直接报价、查档期、落单</div>
     </div>
     <button type="button" class="btn btn-sm" id="resetChat">🧹 清空对话</button>
   </div>
@@ -72,16 +72,12 @@
               <option value="监狱单">监狱单</option>
               <option value="特色赌红单">特色赌红单</option>
               <option value="连撤赌约单">连撤赌约单</option>
-              <option value="排位冲段">排位冲段（按局）</option>
+              <option value="排位冲段">排位冲段（需人工报价）</option>
             </select>
           </div>
           <div class="field">
             <label for="qTargetW">保底收益（W）</label>
             <input type="number" id="qTargetW" value="1000" min="1" step="10">
-          </div>
-          <div class="field">
-            <label for="qRounds">局数（仅排位冲段）</label>
-            <input type="number" id="qRounds" value="3" min="1" max="20" step="1">
           </div>
           <div class="field">
             <label for="qPlatform">端</label>
@@ -442,21 +438,20 @@
     var qCount = document.getElementById('qCount');
     var qPackage = document.getElementById('qPackage');
     var qTargetW = document.getElementById('qTargetW');
-    var qRounds = document.getElementById('qRounds');
 
-    // 排位冲段按局计价，其余按保底收益计价
+    // 全面战场（排位冲段）没有哈夫币产出，不做自助报价：置灰保底收益并提示人工
     function syncPricingFields() {
-        var byRounds = qPackage.value === '排位冲段';
-        qTargetW.disabled = byRounds;
-        qRounds.disabled = !byRounds;
+        var manual = qPackage.value === '排位冲段';
+        qTargetW.disabled = manual;
+        if (manual) {
+            qTargetW.dataset.hint = '需人工报价';
+        }
     }
     qPackage.addEventListener('change', syncPricingFields);
     syncPricingFields();
 
     quoteForm.addEventListener('submit', async function (event) {
         event.preventDefault();
-        var rounds = parseInt(qRounds.value, 10);
-        if (!rounds || rounds < 1) { rounds = 1; }
         var targetW = parseFloat(qTargetW.value);
         if (!targetW || targetW < 1) { targetW = 1000; }
         var count = parseInt(qCount.value, 10) || 1;
@@ -464,7 +459,6 @@
             mode: document.getElementById('qMode').value,
             package: qPackage.value,
             target_w: targetW,
-            rounds: rounds,
             platform: document.getElementById('qPlatform').value,
             escort_count: count,
             slots: 1

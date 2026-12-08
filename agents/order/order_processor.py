@@ -7,7 +7,7 @@
 
 现在的流程是严格的"槽位 + 确认"：
 
-    逐项追问（模式 → 时间 → 局数 → 套餐 → 护航员偏好）
+    逐项追问（模式 → 时间 → 保底收益 → 套餐 → 护航员偏好）
          ↓ 全部齐了
     生成待确认摘要（含推荐护航员 + 可解释报价）
          ↓ 客户回"可以"
@@ -40,7 +40,7 @@ logger = logging.getLogger(__name__)
 # 收集顺序：定玩法 → 时间 → 单/双护 → 套餐 → 具体档位 → 端 → 保底收益 → 护航员偏好
 SLOT_ORDER = (
     "mode", "start_time", "escort_count", "package",
-    "tier_option", "platform", "target_w", "rounds", "escort_preference",
+    "tier_option", "platform", "target_w", "escort_preference",
 )
 
 # 问过一次还不答就用默认值（摘要里会标注）
@@ -49,8 +49,7 @@ MAX_ASKS = {
     "tier_option": 1,
     "platform": 1,
     "target_w": 1,
-    "rounds": 1,
-    "package": 1,
+        "package": 1,
     "escort_preference": 1,
 }
 
@@ -65,8 +64,7 @@ def new_draft() -> Dict[str, Any]:
         "mode": None,
         "package": None,
         "map_name": None,
-        "rounds": None,
-        "target_w": None,        # 保底收益目标（万哈夫币），烽火地带按此计价
+                "target_w": None,        # 保底收益目标（万哈夫币），烽火地带按此计价
         "platform": None,        # 手游 / PC
         "tier_index": None,      # 多档套餐：客户选的档位下标
         "tier_choice": None,     # 多档套餐：客户选的那档说明
@@ -86,8 +84,7 @@ def new_draft() -> Dict[str, Any]:
         "asked_slot": None,
         # 默认值标记（用于在摘要里如实告知）
         "package_defaulted": False,
-        "rounds_defaulted": False,
-        # 待确认状态
+                # 待确认状态
         "awaiting_order_confirmation": False,
         "preview": None,
     }
@@ -122,9 +119,6 @@ class OrderProcessor:
                 if field == "escort_name":
                     draft["prefer_any_escort"] = False
 
-        if data.get("rounds"):
-            draft["rounds"] = data["rounds"]
-            draft["rounds_defaulted"] = False
         if data.get("target_w"):
             draft["target_w"] = float(data["target_w"])
             draft["target_w_defaulted"] = False
@@ -187,9 +181,6 @@ class OrderProcessor:
                 or draft.get("tier_index") is not None
                 or draft.get("target_w")
             )
-        if slot == "rounds":
-            # 只有按局计价的套餐才需要局数
-            return bool(draft.get("rounds")) if rank_mode else True
         if slot == "platform":
             return bool(draft.get("platform"))
         return bool(draft.get(slot))
@@ -215,9 +206,6 @@ class OrderProcessor:
         elif slot == "target_w" and not draft.get("target_w"):
             draft["target_w"] = 1000.0
             draft["target_w_defaulted"] = True
-        elif slot == "rounds" and not draft.get("rounds"):
-            draft["rounds"] = 3
-            draft["rounds_defaulted"] = True
         elif slot == "package" and not draft.get("package"):
             draft["package"] = self.default_package(draft.get("mode") or "")
             draft["package_defaulted"] = True
@@ -256,7 +244,7 @@ class OrderProcessor:
         """返回本轮要追问的槽位列表（一批问完）。
 
         一次把缺的都说清楚，而不是一问一答耗四轮：
-        客户看到"还差时间、局数、套餐"可以一句话回全。
+        客户看到"还差时间、保底收益、套餐"可以一句话回全。
         """
         counts = draft.setdefault("ask_counts", {})
         pending: List[str] = []
@@ -348,7 +336,6 @@ class OrderProcessor:
             escort_count=len(escorts),
             slots=draft.get("slots") or 1,
             mode=draft.get("mode"),
-            rounds=draft.get("rounds"),
         )
 
         draft["preview"] = {
@@ -406,7 +393,6 @@ class OrderProcessor:
             mode=draft["mode"],
             package=draft.get("package"),
             map_name=draft.get("map_name"),
-            rounds=draft.get("rounds") or 3,
             target_w=draft.get("target_w") or 1000,
             platform=draft.get("platform") or "手游",
             start_time=start_time,
@@ -503,7 +489,7 @@ class OrderProcessor:
                         f"{result['message']}\n"
                         f"单号 {updated['order_no']}，"
                         f"{time_config.format_datetime(updated['start_time'])} 开局，"
-                        f"{updated.get('rounds')} 局。"
+                        f"保底 {updated.get('target_w') or 0:g}W。"
                     ),
                     "order": updated,
                 }

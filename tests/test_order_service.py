@@ -25,8 +25,7 @@ def _request(**overrides) -> OrderRequest:
         target_w=1000,
         platform="手游",
         map_name="零号大坝",
-        rounds=3,
-        start_time=_tomorrow_at(20),
+            start_time=_tomorrow_at(20),
         escort_name="小满",       # 普通档位，计价系数 1.0，便于断言
     )
     base.update(overrides)
@@ -172,17 +171,18 @@ def test_reschedule_rejects_taken_slot(service):
 def test_aftersale_flow(service):
     created = service.create_order(_request())
     order_id = created.order["id"]
+    before_amount = created.order["total_amount"]
     service.dispatch(order_id)
     service.start(order_id)
 
     assert service.mark_aftersale(order_id)["ok"]
     assert service.get_order(order_id)["status"] == "aftersale"
 
-    resolved = service.resolve_aftersale(order_id, compensate_rounds=1)
+    resolved = service.resolve_aftersale(order_id, compensate_amount=50)
     assert resolved["ok"]
     order = service.get_order(order_id)
     assert order["status"] == "completed"
-    assert order["rounds"] == 4
+    assert order["total_amount"] < before_amount
 
 
 def test_board_summary(service):
