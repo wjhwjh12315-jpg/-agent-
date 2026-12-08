@@ -38,6 +38,7 @@ class AuditService:
         detail: str = "",
         elapsed_ms: int = 0,
         actor: str = "supervisor",
+        tokens: int = 0,
     ) -> None:
         """记一条审计。失败只打日志，不抛。"""
         try:
@@ -50,6 +51,7 @@ class AuditService:
                 detail=(detail or "")[:MAX_DETAIL_CHARS],
                 elapsed_ms=elapsed_ms,
                 actor=actor,
+                tokens=tokens,
             )
         except Exception as exc:  # 审计不能拖垮业务
             logger.warning("审计写入失败（已忽略）：%s", exc)
@@ -68,6 +70,89 @@ class AuditService:
             return self.repo.count(trace_id)
         except Exception:
             return 0
+
+
+    # ------------------------------------------------------------------
+    def metrics(self, limit: int = 2000) -> Dict[str, Any]:
+        """按 trace 聚合出成功率 / P50 / P95 / token / 最大步数。
+
+        没有配置模型、或还没跑过规划时返回 `trace_count=0`，
+        而不是伪造一个好看的数字——指标必须能追溯到真实记录。
+        """
+        rows = self._safe_list(limit)
+        if not rows:
+            return self._empty_metrics()
+
+        traces: Dict[str, Dict[str, Any]] = {}
+        for row in rows:
+            key = row.get("trace_id") or "unknown"
+            item = traces.setdefault(
+                key,
+                {"elapsed_ms": 0, "tokens": 0, "steps": 0, "ok": True, "actions": []},
+            )
+            item["elapsed_ms"] += int(row.get("elapsed_ms") or 0)
+            item["tokens"] += int(row.get("tokens") or 0)
+            item["steps"] += 1
+            if not row.get("ok", True):
+                item["ok"] = False
+            item["actions"].append(row.get("action") or "")
+
+        # 成功判据：整条 trace 没有失败步骤，且出现过 final 收尾。
+        # 注意不能看「最后一行是不是 final」——仓储按 id 倒序返回，行顺序是反的。
+        successes = sum(
+            1
+            for item in traces.values()
+            if item["ok"] and "final" in item["actions"]
+        )
+
+        latencies = sorted(item["elapsed_ms"] for item in traces.values())
+        token_values = [item["tokens"] for item in traces.values()]
+
+        return {
+            "trace_count": len(traces),
+            "success_count": successes,
+            "success_rate": round(successes / len(traces), 4),
+            "latency_ms": {
+                "p50": self._percentile(latencies, 50),
+                "p95": self._percentile(latencies, 95),
+                "max": latencies[-1],
+            },
+            "tokens": {
+                "total": sum(token_values),
+                "avg_per_trace": round(sum(token_values) / len(token_values), 1),
+            },
+            "max_steps": max((item["steps"] for item in traces.values()), default=0),
+            "window": len(rows),
+            "note": "只统计 audit_logs 里的真实记录；没有跑过规划时 trace_count=0",
+        }
+
+    def _safe_list(self, limit: int) -> List[Dict[str, Any]]:
+        try:
+            return self.repo.list_for_metrics(limit)
+        except Exception as exc:
+            logger.warning("指标查询失败：%s", exc)
+            return []
+
+    @staticmethod
+    def _empty_metrics() -> Dict[str, Any]:
+        return {
+            "trace_count": 0,
+            "success_count": 0,
+            "success_rate": 0.0,
+            "latency_ms": {"p50": 0, "p95": 0, "max": 0},
+            "tokens": {"total": 0, "avg_per_trace": 0.0},
+            "max_steps": 0,
+            "window": 0,
+            "note": "还没有审计记录",
+        }
+
+    @staticmethod
+    def _percentile(sorted_values: List[int], percentile: int) -> int:
+        """最近秩法取分位（样本少时比分位插值更直观）。"""
+        if not sorted_values:
+            return 0
+        rank = max(1, int(round(percentile / 100 * len(sorted_values) + 0.4999)))
+        return sorted_values[min(rank, len(sorted_values)) - 1]
 
     # ------------------------------------------------------------------
     @staticmethod

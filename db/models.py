@@ -228,6 +228,7 @@ class AuditLog(Base):
     args_digest = Column(String, default="")          # 参数摘要（截断）
     detail = Column(String, default="")               # Observation 摘要（截断）
     elapsed_ms = Column(Integer, default=0)
+    tokens = Column(Integer, default=0)          # 本次调用消耗的 token（含思维链）
 
 
 class MemoryItem(Base):

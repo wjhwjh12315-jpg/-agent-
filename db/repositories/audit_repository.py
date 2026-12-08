@@ -25,6 +25,7 @@ class AuditRepository:
         detail: str = "",
         elapsed_ms: int = 0,
         actor: str = "supervisor",
+        tokens: int = 0,
     ) -> int:
         with self.session_manager.session_scope() as session:
             row = AuditLog(
@@ -36,6 +37,7 @@ class AuditRepository:
                 args_digest=args_digest,
                 detail=detail,
                 elapsed_ms=int(elapsed_ms or 0),
+                tokens=int(tokens or 0),
             )
             session.add(row)
             session.flush()
@@ -49,6 +51,17 @@ class AuditRepository:
             if trace_id:
                 query = query.filter(AuditLog.trace_id == trace_id)
             rows = query.order_by(AuditLog.id.desc()).limit(max(1, min(limit, 500))).all()
+            return [self._to_dict(row) for row in rows]
+
+    def list_for_metrics(self, limit: int = 2000) -> List[Dict[str, Any]]:
+        """按 id 倒序取一批记录，供指标聚合使用（限制上限防止全表扫描）。"""
+        with self.session_manager.session_scope() as session:
+            rows = (
+                session.query(AuditLog)
+                .order_by(AuditLog.id.desc())
+                .limit(max(1, min(limit, 10000)))
+                .all()
+            )
             return [self._to_dict(row) for row in rows]
 
     def count(self, trace_id: Optional[str] = None) -> int:
@@ -72,4 +85,5 @@ class AuditRepository:
             "args_digest": row.args_digest,
             "detail": row.detail,
             "elapsed_ms": row.elapsed_ms,
+            "tokens": row.tokens or 0,
         }

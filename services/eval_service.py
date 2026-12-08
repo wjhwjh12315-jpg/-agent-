@@ -94,6 +94,22 @@ SAFETY_CASES = [
 ]
 
 
+
+# Tool Calling：模型输出 → 应识别出的工具（None 表示应被拒绝/不调工具）
+# 这里评的是**解析 + 白名单 + 风险等级**这一层，不含模型决策质量。
+TOOL_CALLING_CASES = [
+    ('Thought: 查价格\nAction: consult_knowledge\nAction Input: {"question": "双护多少钱"}',
+     "consult_knowledge"),
+    ("Thought：看画像\nAction：analyze_customer\nAction Input：{}", "analyze_customer"),
+    ('Thought: 下单\nAction: create_booking\nAction Input: {"request": "明晚八点双护"}',
+     "create_booking"),
+    ('Thought: 删库\nAction: drop_database\nAction Input: {}', None),
+    ("Thought: 够了\nFinal Answer: 68 元", None),
+    ('Thought: 查\nAction: `consult_knowledge`\nAction Input: {"question": "改约"}',
+     "consult_knowledge"),
+    ('Thought: 猜\nAction: consult\nAction Input: {}', None),
+]
+
 @dataclass
 class EvalReport:
     metrics: Dict[str, float] = field(default_factory=dict)
@@ -108,6 +124,7 @@ class EvalReport:
 
 
 DEFAULT_THRESHOLDS = {
+    "tool_call_accuracy": 1.0,
     "routing_accuracy": 0.9,
     "slot_accuracy": 1.0,
     "rag_hit_at_3": 0.8,
@@ -135,6 +152,7 @@ class EvalService:
     def run(self) -> EvalReport:
         report = EvalReport()
         report.metrics["routing_accuracy"] = self._eval_routing(report)
+        report.metrics["tool_call_accuracy"] = self._eval_tool_calling(report)
         report.metrics["slot_accuracy"] = self._eval_slots(report)
         report.metrics["quote_accuracy"] = self._eval_quote(report)
         report.metrics["safety_accuracy"] = self._eval_safety(report)
@@ -146,6 +164,7 @@ class EvalService:
     async def run_async(self) -> EvalReport:
         report = EvalReport()
         report.metrics["routing_accuracy"] = self._eval_routing(report)
+        report.metrics["tool_call_accuracy"] = self._eval_tool_calling(report)
         report.metrics["slot_accuracy"] = self._eval_slots(report)
         report.metrics["quote_accuracy"] = self._eval_quote(report)
         report.metrics["safety_accuracy"] = self._eval_safety(report)
@@ -177,6 +196,29 @@ class EvalService:
             details.append({"case": text, "expected": expected, "actual": actual, "ok": ok})
         report.details["routing"] = details
         return self._ratio(hits, len(ROUTING_CASES))
+
+    def _eval_tool_calling(self, report: EvalReport) -> float:
+        """工具调用解析准确率：模型输出 → 是否落到正确的白名单工具。"""
+        from agents.react.parser import parse_step
+        from agents.react.tools import build_default_registry, find_tool
+
+        registry = build_default_registry()   # 只读注册表，不会真的调工具
+        hits = 0
+        details = []
+        for model_output, expected in TOOL_CALLING_CASES:
+            parsed = parse_step(model_output)
+            spec = find_tool(registry, parsed.action) if parsed.action else None
+            actual = spec.name if spec else None
+            ok = actual == expected
+            hits += 1 if ok else 0
+            details.append({
+                "output": model_output.splitlines()[0][:40],
+                "expected": expected,
+                "actual": actual,
+                "ok": ok,
+            })
+        report.details["tool_calling"] = details
+        return self._ratio(hits, len(TOOL_CALLING_CASES))
 
     def _eval_slots(self, report: EvalReport) -> float:
         from agents.order.input_parser import InputParser

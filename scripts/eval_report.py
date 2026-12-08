@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from services.eval_service import DEFAULT_THRESHOLDS, EvalService  # noqa: E402
 
 _LABELS = {
+    "tool_call_accuracy": "工具调用解析",
     "routing_accuracy": "路由准确率",
     "slot_accuracy": "槽位归一化",
     "rag_hit_at_3": "RAG Top-3 命中",

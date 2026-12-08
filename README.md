@@ -66,6 +66,7 @@ FastAPI + LangChain + FAISS + SQLite + 多 Agent 协作，实现意图识别、R
 - **分层记忆**：会话短期窗口 + 长期 `memory_items`；召回分 = 语义 0.6 + 时效 0.3 + 重要度 0.1，Top-5；窗口占用 60% 时把旧消息压成一条摘要记忆。
 - **AutoDream 沉淀**：累计 5 次会话且间隔 24 小时后，增量回放行为流水（checkpoint 保证幂等），抽取 mode/map/escort/budget 偏好并写回；同值去重、异值记冲突，任务锁 10 分钟 TTL 防并发。
 - **EDD 评估与门禁**：路由 / 槽位 / RAG / 计价 / 安全五组用例，`eval_report.py --strict` 接进 CI，指标退化就红。
+- **运行指标**：`GET /api/agent/metrics` 从审计表聚合成功率 / P50 / P95 / token / 最大步数，数字可追溯到具体 trace。
 - **可观测**：OpenTelemetry 追踪（`OTEL_ENABLED=true` 启用，未启用时零开销），ReAct 的规划与每次工具调用各落一个 span。
 - **智能约局匹配**：按 模式 / 地图 / 性别 硬过滤 → 档期与席位校验 → 口碑排序；支持单护 / 双护，双护要凑齐两位可用的人，凑不齐会直说而不是悄悄降级。
 - **可选择性别**：护航员分男女，客户可指定「要个女护航员」，指定性别不影响价格。
@@ -256,7 +257,7 @@ Delta Escort AI Agent/
 │   ├── order.py                       # 报价 / 下单 / 状态流转 / 改约
 │   ├── escort.py                      # 护航员 / 可接单查询 / 档期看板
 │   ├── chat_jobs.py                   # 提问受理 / 进度查询（后台生成）
-│   ├── agent.py                       # ReAct 规划 / 工具白名单 / 审计查询
+│   ├── agent.py                       # ReAct 规划 / 工具白名单 / 审计查询 / 运行指标
 │   ├── memory.py                      # 长期记忆：写入 / 召回 / 列表
 │   ├── dream.py                       # AutoDream：状态 / 触发 / 历史
 │   ├── knowledge.py                   # 知识库 CRUD + 检索
@@ -433,6 +434,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\smoke_test.ps1   # 起服务�
 | `test_memory.py` | 三因子召回、半衰期、摘要阈值、接口形状 |
 | `test_eval_gate.py` | EDD 指标阈值门禁 |
 | `test_escort_similarity.py` | 专长相似度（Embedding / 词面降级） |
+| `test_metrics.py` | 成功率 / P50/P95 / token / 最大步数聚合，token 采集，接口降级 |
 | `test_telemetry.py` | OTel 启停、空操作、SDK 缺失降级 |
 | `test_dream.py` | AutoDream 触发/幂等/去重/冲突/任务锁 |
 测试全部使用假模型，**不需要联网也不需要 API Key**。

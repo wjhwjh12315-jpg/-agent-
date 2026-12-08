@@ -107,6 +107,9 @@ class DreamService:
                         continue
                     if self._has_conflict(customer_id, pref_type, pref_value):
                         conflicts += 1
+                        # 冲突降权：同类型但值不同的旧偏好，置信度 -1（不低于 1）。
+                        # 只计数不降权的话，两条偏好会一直同权，排序永远五五开。
+                        self._decay_conflicting(customer_id, pref_type, pref_value)
                     self.customers.update_preference(customer_id, pref_type, pref_value)
                     applied += 1
 
@@ -184,6 +187,23 @@ class DreamService:
             return float((normalize(a) @ normalize(b).T)[0][0]) >= SIMILARITY_THRESHOLD
         except Exception:
             return False
+
+    def _decay_conflicting(self, customer_id: str, pref_type: str, value: str) -> int:
+        """把同类型、不同值的旧偏好各降 1 级置信度。返回降了几条。"""
+        decayed = 0
+        for row in self.customers.get_preferences(customer_id):
+            if row["preference_type"] != pref_type:
+                continue
+            if row["preference_value"] == value:
+                continue
+            try:
+                if self.customers.decay_preference(
+                    customer_id, pref_type, row["preference_value"], delta=1
+                ):
+                    decayed += 1
+            except Exception as exc:
+                logger.warning("冲突降权失败（已忽略）：%s", exc)
+        return decayed
 
     def _has_conflict(self, customer_id: str, pref_type: str, value: str) -> bool:
         """同类型但值不同 → 记为一次冲突（保留两条，靠 confidence 排序）。"""

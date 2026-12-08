@@ -92,6 +92,26 @@ class CustomerRepository(BaseCustomerRepository):
                 )
             return True
 
+    def decay_preference(
+        self, customer_id: str, preference_type: str, preference_value: str, delta: int = 1
+    ) -> bool:
+        """降低某条偏好的置信度（下限 1）。用于冲突时给旧值降权。"""
+        with self.session_manager.session_scope() as session:
+            row = (
+                session.query(CustomerPreference)
+                .filter(
+                    CustomerPreference.customer_id == customer_id,
+                    CustomerPreference.preference_type == preference_type,
+                    CustomerPreference.preference_value == preference_value,
+                )
+                .first()
+            )
+            if not row:
+                return False
+            row.confidence_score = max(1, int(row.confidence_score or 1) - max(1, delta))
+            row.last_updated = time_config.now_naive()
+            return True
+
     def get_preferences(
         self, customer_id: str, preference_type: Optional[str] = None
     ) -> List[Dict[str, Any]]:

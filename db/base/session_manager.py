@@ -123,6 +123,10 @@ class SessionManager:
                 "target_w": "FLOAT DEFAULT 1000",
                 "platform": "VARCHAR DEFAULT '手游'",
             },
+            "audit_logs": {
+                # 指标聚合要用：token 成本与工具选择成功率都基于这张表
+                "tokens": "INTEGER DEFAULT 0",
+            },
         }
 
         inspector = inspect_factory(engine)

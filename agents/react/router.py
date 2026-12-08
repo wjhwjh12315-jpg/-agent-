@@ -48,6 +48,7 @@ class StepTrace:
     observation: str = ""
     ok: bool = True
     elapsed_ms: int = 0
+    tokens: int = 0          # 本次模型调用的 token（推理模型含思维链）
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -63,6 +64,7 @@ class PlanResult:
     steps: int = 0
     stopped: str = "final"   # final / max_steps / model_error / empty
     trace_id: str = ""
+    tokens: int = 0          # 整次规划的规划层 token 合计
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -70,6 +72,7 @@ class PlanResult:
             "steps": self.steps,
             "stopped": self.stopped,
             "trace_id": self.trace_id,
+            "tokens": self.tokens,
             "trace": [step.to_dict() for step in self.trace],
         }
 
@@ -120,6 +123,7 @@ class ReActRouter:
         scratchpad: List[str] = []
         outputs: List[str] = []
         trace: List[StepTrace] = []
+        total_tokens = 0
         last_final: Optional[str] = None
 
         for step in range(1, self.max_steps + 1):
@@ -137,19 +141,26 @@ class ReActRouter:
                 logger.error("ReAct 规划调用模型失败：%s", exc)
                 answer = outputs[-1] if outputs else _NO_RESULT
                 return PlanResult(answer=answer, trace=trace, outputs=outputs,
-                                  steps=step - 1, stopped="model_error", trace_id=trace_id)
+                                  steps=step - 1, stopped="model_error", trace_id=trace_id,
+                                  tokens=total_tokens)
 
             parsed = parse_step(getattr(response, "content", "") or "")
             elapsed = int((time.monotonic() - started) * 1000)
+
+            # 规划层的 token 用量（langchain 统一放在 usage_metadata 里）
+            usage = getattr(response, "usage_metadata", None) or {}
+            step_tokens = int(usage.get("total_tokens") or 0)
+            total_tokens += step_tokens
 
             # 1. 模型决定收尾
             if parsed.is_final:
                 last_final = parsed.final or ""
                 trace.append(
                     StepTrace(step=step, thought=parsed.thought, action=None,
-                              observation="（收尾）", elapsed_ms=elapsed)
+                              observation="（收尾）", elapsed_ms=elapsed,
+                              tokens=step_tokens)
                 )
-                self._record(trace_id, "final", "", True, {}, last_final, elapsed)
+                self._record(trace_id, "final", "", True, {}, last_final, elapsed, tokens=step_tokens)
                 break
 
             # 2. 白名单校验
@@ -222,7 +233,8 @@ class ReActRouter:
             trace.append(
                 StepTrace(step=step, thought=parsed.thought, action=spec.name,
                           action_input=parsed.action_input, risk=spec.risk,
-                          observation=digest, ok=ok, elapsed_ms=elapsed)
+                          observation=digest, ok=ok, elapsed_ms=elapsed,
+                          tokens=step_tokens)
             )
             logger.info(
                 "ReAct step=%s action=%s risk=%s ok=%s %sms",
@@ -230,19 +242,21 @@ class ReActRouter:
             )
             self._record(
                 trace_id, spec.name, spec.risk, ok,
-                parsed.action_input, observation, elapsed,
+                parsed.action_input, observation, elapsed, tokens=step_tokens,
             )
 
         else:
             # 走完 max_steps 仍没收尾
             answer = outputs[-1] if outputs else _NO_RESULT
             return PlanResult(answer=answer, trace=trace, outputs=outputs,
-                              steps=self.max_steps, stopped="max_steps", trace_id=trace_id)
+                              steps=self.max_steps, stopped="max_steps", trace_id=trace_id,
+                              tokens=total_tokens)
 
         # 正常收尾：优先用工具产出（它带 [REPLY] 标记），否则用 Final Answer
         answer = outputs[-1] if outputs else (last_final or _NO_RESULT)
         return PlanResult(answer=answer, trace=trace, outputs=outputs,
-                          steps=len(trace), stopped="final", trace_id=trace_id)
+                          steps=len(trace), stopped="final", trace_id=trace_id,
+                          tokens=total_tokens)
 
     # ------------------------------------------------------------------
     def _record(
@@ -254,6 +268,7 @@ class ReActRouter:
         args,
         detail: str,
         elapsed_ms: int,
+        tokens: int = 0,
     ) -> None:
         """写审计。任何异常都吞掉——审计不能影响客户体验。"""
         if self.audit is None:
@@ -267,6 +282,7 @@ class ReActRouter:
                 args=args if isinstance(args, dict) else {},
                 detail=detail,
                 elapsed_ms=elapsed_ms,
+                tokens=tokens,
             )
         except Exception as exc:
             logger.warning("审计写入失败（已忽略）：%s", exc)

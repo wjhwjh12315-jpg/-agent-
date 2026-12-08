@@ -274,3 +274,55 @@ def test_should_run_uses_business_timezone(service, db, monkeypatch):
     )
     can_run, _ = service.should_run(CUSTOMER)
     assert can_run is False
+
+# ---------------------------------------------------------------------------
+# 冲突降权
+# ---------------------------------------------------------------------------
+def test_conflict_decays_old_preference(service, db):
+    """同类型出现不同值时，旧偏好置信度要降 1（不是只记个数）。"""
+    from config.settings import settings
+
+    customer = settings.default_customer_id
+    # 先手工把「烽火地带」的置信度堆到 2（真实链路里由 refresh_from_order 累加）
+    db.customers.update_preference(customer, "mode", "烽火地带")
+    db.customers.update_preference(customer, "mode", "烽火地带")
+
+    def mode_scores():
+        return {
+            row["preference_value"]: row["confidence_score"]
+            for row in db.customers.get_preferences(customer)
+            if row["preference_type"] == "mode"
+        }
+
+    before = mode_scores()
+    assert before["烽火地带"] == 2
+
+    db.customers.record_behavior(
+        customer_id=customer,
+        action_type="order",
+        action_data={"mode": "全面战场"},
+        session_id="s-conflict",
+    )
+    result = service.run(customer, force=True)
+
+    after = mode_scores()
+    assert result["conflicts"] >= 1
+    assert after["烽火地带"] == before["烽火地带"] - 1      # 旧值被降权
+    assert after["全面战场"] == 1                           # 新值从 1 起算
+
+
+def test_decay_has_floor(service, db):
+    """置信度不能降到 1 以下。"""
+    from config.settings import settings
+
+    customer = settings.default_customer_id
+    db.customers.update_preference(customer, "mode", "烽火地带")
+    for _ in range(3):
+        db.customers.decay_preference(customer, "mode", "烽火地带")
+
+    scores = {
+        row["preference_value"]: row["confidence_score"]
+        for row in db.customers.get_preferences(customer)
+        if row["preference_type"] == "mode"
+    }
+    assert scores["烽火地带"] == 1

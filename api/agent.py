@@ -95,3 +95,23 @@ async def list_audit(
         message=f"共 {len(logs)} 条" + (f"（trace_id={trace_id}）" if trace_id else ""),
         data={"logs": logs, "trace_id": trace_id},
     )
+
+
+@router.get("/metrics", response_model=DataResponse, summary="Agent 运行指标")
+async def metrics(limit: int = Query(2000, ge=1, le=10000)):
+    """按 trace 聚合成功率 / P50 / P95 / token / 最大步数。
+
+    数据来自 `audit_logs` 的真实记录，不是估算；没有跑过规划就返回 0。
+    """
+    service = _build_audit()
+    if service is None:
+        raise HTTPException(status_code=503, detail="审计服务不可用")
+
+    payload = service.metrics(limit=limit)
+    return DataResponse(
+        message=(
+            f"{payload['trace_count']} 次规划，成功率 {payload['success_rate']:.0%}，"
+            f"P95 {payload['latency_ms']['p95']}ms"
+        ),
+        data=payload,
+    )
