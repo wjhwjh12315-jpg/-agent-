@@ -343,7 +343,10 @@ async def ProcessUserInput_stream(
             return
 
         if supervisor is not None:
-            async for token in supervisor.stream(user_input):
+            # getattr 兜底：兼容只带 supervisor 的简化会话对象
+            async for token in supervisor.stream(
+                user_input, history=getattr(session, "history", None)
+            ):
                 yield token
             return
 

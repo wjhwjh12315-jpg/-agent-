@@ -294,7 +294,7 @@ Delta Escort AI Agent/
 ├── config/                            # 常量枚举、时区、库配置、模型工厂、赛季日历
 ├── web/                               # 路由 + 6 个页面 + 静态样式
 ├── scripts/                           # setup.ps1 / smoke_test.ps1 / 数据复位
-├── tests/                             # 374 项离线测试
+├── tests/                             # 381 项离线测试
 ├── docs/                              # 设计说明、面试手册、代码精读、Postman、MCP
 ├── .github/workflows/                 # CI / Release / Deploy
 ├── data/                              # SQLite（gitignore）
@@ -423,7 +423,7 @@ powershell -ExecutionPolicy Bypass -File .\run.ps1
 > 36 个请求覆盖全部端点，说明见 [docs/postman/README.md](docs/postman/README.md)。
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest          # 374 项，全程离线
+.\.venv\Scripts\python.exe -m pytest          # 381 项，全程离线
 powershell -ExecutionPolicy Bypass -File .\scripts\smoke_test.ps1   # 起服务打真实接口
 ```
 
@@ -535,7 +535,7 @@ git commit -m "chore: 移除本地环境文件"
 
 | 工作流 | 触发 | 做什么 |
 |---|---|---|
-| `ci.yml` | push 到 main/develop、PR | **lint**（ruff 语法级）→ **test**（py3.11 + 3.12 双版本跑 374 项测试 + EDD 门禁）→ **smoke**（真起服务打 `/healthz`、首页、护航员、报价）→ **docker build**（只构建不推送） |
+| `ci.yml` | push 到 main/develop、PR | **lint**（ruff 语法级）→ **test**（py3.11 + 3.12 双版本跑 381 项测试 + EDD 门禁）→ **smoke**（真起服务打 `/healthz`、首页、护航员、报价）→ **docker build**（只构建不推送） |
 | `release.yml` | 打 `v*` tag、手动 | 构建镜像并推送到 **GHCR**，自动打 `v1.2.3` / `1.2` / `latest` 等标签 |
 | `deploy.yml` | 手动（workflow_dispatch） | SSH 到服务器 `pull` + `up -d`，再打一次 `/healthz` |
 

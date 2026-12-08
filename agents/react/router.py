@@ -25,7 +25,7 @@ from config.constants import REACT_MAX_STEPS, REACT_MAX_TOKENS, REACT_OBSERVATIO
 from services.telemetry import record_exception, span
 
 from .parser import parse_step
-from .prompts import build_system_prompt, build_user_prompt
+from .prompts import build_system_prompt, build_user_prompt, format_history
 from .tools import ToolSpec, build_default_registry, find_tool, strip_internal, tool_catalog_text
 
 logger = logging.getLogger(__name__)
@@ -104,7 +104,7 @@ class ReActRouter:
         self.last_trace_id = ""
 
     # ------------------------------------------------------------------
-    async def plan(self, user_input: str) -> PlanResult:
+    async def plan(self, user_input: str, history=None) -> PlanResult:
         """跑完整循环，返回答案 + 轨迹（不流式，便于测试与审计）。"""
         user_input = (user_input or "").strip()
         if not user_input:
@@ -120,6 +120,10 @@ class ReActRouter:
                 memory_block = self.memory.build_prompt_block(user_input)
             except Exception as exc:
                 logger.warning("长期记忆召回失败（已忽略）：%s", exc)
+
+        # 最近对话：跨 Agent 切换时必须带上，否则换个 Agent 就"忘了刚说过的"
+        history_block = format_history(history)
+
         scratchpad: List[str] = []
         outputs: List[str] = []
         trace: List[StepTrace] = []
@@ -130,7 +134,9 @@ class ReActRouter:
             messages = [
                 SystemMessage(content=system),
                 HumanMessage(
-                    content=build_user_prompt(user_input, scratchpad, memory_block)
+                    content=build_user_prompt(
+                        user_input, scratchpad, memory_block, history_block
+                    )
                 ),
             ]
             started = time.monotonic()
@@ -302,13 +308,13 @@ class ReActRouter:
         except Exception as exc:
             logger.warning("审计写入失败（已忽略）：%s", exc)
 
-    async def stream(self, user_input: str) -> AsyncGenerator[str, None]:
+    async def stream(self, user_input: str, history=None) -> AsyncGenerator[str, None]:
         """流式入口：把每一步的工具产出逐段吐给前端。
 
         说明：工具内部是流式的，但 ReAct 需要拿到**完整 Observation** 才能决策，
         所以这里先跑完 plan 再回放。真正的逐字流式留给单 Agent 路径。
         """
-        result = await self.plan(user_input)
+        result = await self.plan(user_input, history=history)
         if result.outputs:
             for text in result.outputs:
                 yield text
